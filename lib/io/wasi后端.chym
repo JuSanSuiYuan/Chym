@@ -1,0 +1,154 @@
+ring1 module chym::io::wasi后端
+
+import 异步
+
+struct wasi运行时
+    var 预打开目录: []预打开目录项
+    var 文件描述符表: []文件描述符映射
+    var 时钟id: u64
+    var 随机状态: u64
+
+struct 预打开目录项
+    var 路径: []const u8
+    var 描述符: i32
+    var 权限: 目录权限
+
+enum 目录权限
+    只读
+    读写
+
+struct 文件描述符映射
+    var wasi描述符: i32
+    var 系统描述符: i32
+    var 类型: 描述符类型
+    var 已关闭: bool
+
+enum 描述符类型
+    文件
+    目录
+    套接字
+    管道
+
+struct wasi向量
+    var 缓冲: *u8
+    var 长度: usize
+
+fn wasi运行时::创建() -> wasi运行时
+    var 运行时 = wasi运行时 {
+        .预打开目录 = []预打开目录项{},
+        .文件描述符表 = []文件描述符映射{},
+        .时钟id = 0,
+        .随机状态 = chym_runtime_random()
+    }
+    
+    运行时.添加预打开目录(".", 3)
+    运行时.添加预打开目录("/tmp", 4)
+    
+    return 运行时
+
+fn wasi运行时::添加预打开目录(self: *Self, 路径: []const u8, 描述符: i32)
+    var 项 = 预打开目录项 {
+        .路径 = 路径,
+        .描述符 = 描述符,
+        .权限 = 目录权限::读写
+    }
+    self.预打开目录.添加(项)
+
+fn wasi运行时::读取(self: *Self, 描述符: i32, 缓冲: []u8) -> !usize
+    var 向量 = []wasi向量{
+        wasi向量 {
+            .缓冲 = 缓冲.起始地址,
+            .长度 = 缓冲.长度
+        }
+    }
+    
+    let 字节数 = wasi_fd_read(描述符, 向量)
+    
+    if 字节数 >= 0
+        return ok(usize(字节数))
+    else
+        return err(i32(字节数))
+
+fn wasi运行时::写入(self: *Self, 描述符: i32, 数据: []const u8) -> !void
+    var 向量 = []wasi向量{
+        wasi向量 {
+            .缓冲 = 数据.起始地址,
+            .长度 = 数据.长度
+        }
+    }
+    
+    let 结果 = wasi_fd_write(描述符, 向量)
+    
+    if 结果 == 0
+        return ok()
+    else
+        return err(结果)
+
+fn wasi运行时::接受连接(self: *Self, 描述符: i32) -> !i32
+    let 新描述符 = wasi_sock_accept(描述符)
+    
+    if 新描述符 >= 0
+        self.添加文件描述符(新描述符, 描述符类型::套接字)
+        return ok(新描述符)
+    else
+        return err(新描述符)
+
+fn wasi运行时::关闭(self: *Self, 描述符: i32) -> !void
+    let 结果 = wasi_fd_close(描述符)
+    
+    if 结果 == 0
+        var i: u64 = 0
+        while i < self.文件描述符表.长度
+            if self.文件描述符表[i].系统描述符 == 描述符
+                self.文件描述符表[i].已关闭 = true
+            i = i + 1
+        return ok()
+    else
+        return err(结果)
+
+fn wasi运行时::添加文件描述符(self: *Self, 系统描述符: i32, 类型: 描述符类型)
+    var 映射 = 文件描述符映射 {
+        .wasi描述符 = i32(self.文件描述符表.长度),
+        .系统描述符 = 系统描述符,
+        .类型 = 类型,
+        .已关闭 = false
+    }
+    self.文件描述符表.添加(映射)
+
+fn wasi运行时::查找描述符(self: *Self, 系统描述符: i32) -> *文件描述符映射
+    var i: u64 = 0
+    while i < self.文件描述符表.长度
+        if self.文件描述符表[i].系统描述符 == 系统描述符
+            return &self.文件描述符表[i]
+        i = i + 1
+    return nil
+
+fn wasi_fd_read(描述符: i32, 向量: []wasi向量) -> i64
+    return chym_wasi_fd_read(描述符, 向量)
+
+fn wasi_fd_write(描述符: i32, 向量: []wasi向量) -> i32
+    return chym_wasi_fd_write(描述符, 向量)
+
+fn wasi_sock_accept(描述符: i32) -> i32
+    return chym_wasi_sock_accept(描述符)
+
+fn wasi_fd_close(描述符: i32) -> i32
+    return chym_wasi_fd_close(描述符)
+
+fn wasi_path_open(目录描述符: i32, 路径: []const u8, 标志: u32, 权限: u32) -> i32
+    return chym_wasi_path_open(目录描述符, 路径, 标志, 权限)
+
+fn wasi_clock_time_get(时钟id: u64, 精度: u64) -> u64
+    return chym_wasi_clock_time_get(时钟id, 精度)
+
+fn wasi_random_get(缓冲: []u8) -> i32
+    return chym_wasi_random_get(缓冲)
+
+extern fn chym_wasi_fd_read(描述符: i32, 向量: []wasi向量) -> i64
+extern fn chym_wasi_fd_write(描述符: i32, 向量: []wasi向量) -> i32
+extern fn chym_wasi_sock_accept(描述符: i32) -> i32
+extern fn chym_wasi_fd_close(描述符: i32) -> i32
+extern fn chym_wasi_path_open(目录描述符: i32, 路径: []const u8, 标志: u32, 权限: u32) -> i32
+extern fn chym_wasi_clock_time_get(时钟id: u64, 精度: u64) -> u64
+extern fn chym_wasi_random_get(缓冲: []u8) -> i32
+extern fn chym_runtime_random() -> u64

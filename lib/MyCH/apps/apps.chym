@@ -1,0 +1,101 @@
+ring1 module mych::apps
+
+import mych::apps::chymterm
+import mych::apps::chymcode
+import mych::shell::chymsh
+
+pub fn 启动默认应用() -> !void
+    注册应用启动器()
+    启动桌面服务()
+
+pub fn 注册应用启动器()
+    mych::desktop::input::注册应用("terminal", 启动终端应用)
+    mych::desktop::input::注册应用("ide", 启动IDE应用)
+    mych::desktop::input::注册应用("shell", 启动Shell应用)
+
+pub fn 启动终端应用()
+    let 终端 = chymterm::启动ChymTerm().or_return
+    mych::desktop::compositor::添加窗口(终端.窗口ID)
+    chymterm::ChymTerm主循环(&终端)
+
+pub fn 启动IDE应用()
+    let IDE = chymcode::启动ChymCode().or_return
+    mych::desktop::compositor::添加窗口(IDE.窗口ID)
+    chymcode::ChymCode主循环(&IDE)
+
+pub fn 启动Shell应用()
+    let Shell实例 = chymsh::启动ChymSh().or_return
+    chymsh::chymsh_main()
+
+pub fn 启动桌面服务()
+    启动剪贴板服务()
+    启动通知服务()
+    启动音频服务()
+    启动网络服务()
+
+fn 启动剪贴板服务()
+    mych::service::clipboard::初始化剪贴板()
+
+fn 启动通知服务()
+    mych::service::notification::初始化通知系统()
+
+fn 启动音频服务()
+    mych::service::audio::初始化音频系统()
+
+fn 启动网络服务()
+    mych::service::net::初始化网络栈()
+
+pub fn 获取应用列表() -> []应用信息
+    return [
+        应用信息{
+            名称 = "chymTerm",
+            描述 = "Terminal Emulator",
+            图标 = "🖥️",
+            入口 = 启动终端应用
+        },
+        应用信息{
+            名称 = "chymCode",
+            描述 = "IDE",
+            图标 = "💻",
+            入口 = 启动IDE应用
+        },
+        应用信息{
+            名称 = "chymSh",
+            描述 = "Shell",
+            图标 = "⌨️",
+            入口 = 启动Shell应用
+        },
+        应用信息{
+            名称 = "File Manager",
+            描述 = "File Browser",
+            图标 = "📁",
+            入口 = 启动文件管理器
+        },
+        应用信息{
+            名称 = "Settings",
+            描述 = "System Settings",
+            图标 = "⚙️",
+            入口 = 启动设置应用
+        },
+        应用信息{
+            名称 = "Browser",
+            描述 = "Web Browser",
+            图标 = "🌐",
+            入口 = 启动浏览器
+        }
+    ]
+
+pub struct 应用信息
+    名称: str
+    描述: str
+    图标: str
+    入口: fn()
+
+fn 启动文件管理器()
+    println!("启动文件管理器")
+
+fn 启动设置应用()
+    println!("启动设置")
+
+fn 启动浏览器()
+    println!("启动浏览器")

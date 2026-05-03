@@ -1,0 +1,68 @@
+ring1 module mych::host
+
+pub fn 初始化()
+    mych::service::初始化服务层()
+    初始化WASM运行时()
+    创建根进程()
+
+fn 初始化WASM运行时()
+    run0 asm
+        call wasmtime_init
+        ret
+
+fn 创建根进程()
+    mych::service::process::创建进程("init", host_main, 0)
+
+fn host_main()
+    println!("MyCH 宿主模式已启动")
+    mych::service::调度器主循环()
+
+pub fn 获取WASM功能() -> WASM功能集
+    return WASM功能集{
+        内存 = true,
+        线程 = true,
+        SIMD = true,
+        原子操作 = true,
+        异常处理 = false
+    }
+
+pub struct WASM功能集
+    内存: bool
+    线程: bool
+    SIMD: bool
+    原子操作: bool
+    异常处理: bool
+
+pub fn 加载模块(路径: str) -> !*WASM模块
+    let 字节码 = mych::service::vfs::读取文件(路径).or_return?
+    return 编译WASM(字节码)
+
+pub struct WASM模块
+    导出函数: []导出函数
+    内存页面: u32
+
+pub struct 导出函数
+    名称: str
+    类型: 函数类型
+
+pub enum 函数类型
+    i32
+    i64
+    f32
+    f64
+    void
+
+fn 编译WASM(字节码: []u8) -> !*WASM模块
+    run0 asm
+        mov rdi, 字节码
+        mov rsi, 字节码.长度
+        call wasmtime_compile
+        ret
+
+pub fn 执行WASM函数(模块: *WASM模块, 函数名: str, 参数: []u64) -> !u64
+    run0 asm
+        mov rdi, [模块]
+        mov rsi, 函数名
+        mov rdx, 参数
+        call wasmtime_call
+        ret

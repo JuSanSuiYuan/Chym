@@ -1,0 +1,46 @@
+ring1 module 广播演示
+
+import 广播
+
+fn main() !void
+    let A = [1, 2, 3, 4, 5]
+    let B = [10, 20, 30, 40, 50]
+
+    let C = A .+ B
+    println!("A .+ B = {}", C)
+
+    let D = A .* 2
+    println!("A .* 2 = {}", D)
+
+    let E = A .+ B .* 3
+    println!("A .+ B .* 3 = {}", E)
+
+    let F = A .- B
+    println!("A .- B = {}", F)
+
+    let G = A ./ 2
+    println!("A ./ 2 = {}", G)
+
+    let 条件 = [true, false, true, false, true]
+    let 真值 = [1, 2, 3, 4, 5]
+    let 假值 = [10, 20, 30, 40, 50]
+    let H = where(条件, 真值, 假值)
+    println!("where = {}", H)
+
+    let I = map(A, fn(x) => x * x)
+    println!("map(x => x * x) = {}", I)
+
+    let J = filter(A, fn(x) => x > 2)
+    println!("filter(x > 2) = {}", J)
+
+    let 总和 = sum(A)
+    println!("sum(A) = {}", 总和)
+
+    let 乘积 = product(A)
+    println!("product(A) = {}", 乘积)
+
+    let 矩阵 = [[1, 2], [3, 4], [5, 6]]
+    let 矩阵结果 = 矩阵 .+ 10
+    println!("矩阵 .+ 10 = {}", 矩阵结果)
+
+    return

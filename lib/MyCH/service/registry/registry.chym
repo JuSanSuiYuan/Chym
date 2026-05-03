@@ -1,0 +1,75 @@
+ring1 module mych::service::registry
+
+import mych::service::registry::registry_main
+import mych::service::registry::schema
+import mych::service::registry::generation
+import mych::service::registry::transaction
+import mych::service::registry::secrets
+import mych::service::registry::soa_view
+
+pub fn init()
+    registry_main::init_registry()
+    secrets::init_vault()
+    generation::init_generation_manager()
+
+pub type Ring = registry_main::Ring
+pub type AccessLevel = registry_main::AccessLevel
+pub type RegistryEntry = registry_main::RegistryEntry
+pub type Watcher = registry_main::Watcher
+
+pub type Schema = schema::Schema
+pub type SOASchema = schema::SOASchema
+
+pub type Generation = generation::Generation
+pub type GenerationInfo = generation::GenerationInfo
+pub type TargetState = generation::TargetState
+pub type Change = generation::Change
+
+pub type Transaction = transaction::Transaction
+pub type TransactionStatus = transaction::TransactionStatus
+pub type Operation = transaction::Operation
+
+pub type SecretEntry = secrets::SecretEntry
+pub type SecretType = secrets::SecretType
+pub type EncryptedData = secrets::EncryptedData
+
+pub type SOA = soa_view::SOA
+pub type SOAView = soa_view::soa_view_t
+
+pub use registry_main::read
+pub use registry_main::write
+pub use registry_main::try_read
+pub use registry_main::remove
+pub use registry_main::exists
+pub use registry_main::watch
+pub use registry_main::unwatch
+pub use registry_main::compare_and_swap
+pub use registry_main::read_as
+pub use registry_main::write_with_access
+
+pub use registry_main::begin_transaction
+pub use registry_main::commit_transaction
+pub use registry_main::rollback_transaction
+
+pub use generation::create_generation
+pub use generation::rollback_to_generation
+pub use generation::list_generations
+pub use generation::apply_target_state
+pub use generation::get_generation_diff
+
+pub use secrets::store_password
+pub use secrets::get_password
+pub use secrets::store_api_key
+pub use secrets::get_api_key
+pub use secrets::delete_secret
+pub use secrets::check_access_allowed
+
+pub use schema::register_schema
+pub use schema::validate
+pub use schema::serialize_value
+pub use schema::deserialize_value
+
+pub use soa_view::create_soa_view
+pub use soa_view::soa_filter
+pub use soa_view::soa_map
+pub use soa_view::soa_reduce

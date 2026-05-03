@@ -1,0 +1,15 @@
+fn test_match(x) {
+    match x {
+        1: puts("one");
+        2: puts("two");
+        3: puts("three");
+        _: puts("other");
+    }
+}
+
+fn main() {
+    test_match(1);
+    test_match(2);
+    test_match(99);
+    puts("match done");
+}

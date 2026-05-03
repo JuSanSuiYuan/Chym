@@ -1,0 +1,102 @@
+ring1 module 广播
+
+fn broadcast(数组: []T, 操作: fn(T) -> R) -> []R
+    var 结果 = make([]R, 数组.length)
+    for i in 0..数组.length
+        结果[i] = 操作(数组[i])
+    return 结果
+
+fn broadcast2(数组A: []T, 数组B: []T, 操作: fn(T, T) -> R) -> ![]R
+    if 数组A.length != 数组B.length
+        return err(错误::长度不匹配)
+    var 结果 = make([]R, 数组A.length)
+    for i in 0..数组A.length
+        结果[i] = 操作(数组A[i], 数组B[i])
+    return ok(结果)
+
+fn broadcast_scalar(数组: []T, 标量: S, 操作: fn(T, S) -> R) -> []R
+    var 结果 = make([]R, 数组.length)
+    for i in 0..数组.length
+        结果[i] = 操作(数组[i], 标量)
+    return 结果
+
+fn add(左: []T, 右: []T) -> ![]T
+    return broadcast2(左, 右, fn(a, b) => a + b)
+
+fn sub(左: []T, 右: []T) -> ![]T
+    return broadcast2(左, 右, fn(a, b) => a - b)
+
+fn mul(左: []T, 右: []T) -> ![]T
+    return broadcast2(左, 右, fn(a, b) => a * b)
+
+fn div(左: []T, 右: []T) -> ![]T
+    return broadcast2(左, 右, fn(a, b) => a / b)
+
+fn add_scalar(数组: []T, 标量: T) -> []T
+    return broadcast_scalar(数组, 标量, fn(a, b) => a + b)
+
+fn sub_scalar(数组: []T, 标量: T) -> []T
+    return broadcast_scalar(数组, 标量, fn(a, b) => a - b)
+
+fn mul_scalar(数组: []T, 标量: T) -> []T
+    return broadcast_scalar(数组, 标量, fn(a, b) => a * b)
+
+fn div_scalar(数组: []T, 标量: T) -> []T
+    return broadcast_scalar(数组, 标量, fn(a, b) => a / b)
+
+fn neg(数组: []T) -> []T
+    var 结果 = make([]T, 数组.length)
+    for i in 0..数组.length
+        结果[i] = -数组[i]
+    return 结果
+
+fn compare(数组: []T, 值: T, 比较: fn(T, T) -> bool) -> []bool
+    var 结果 = make([]bool, 数组.length)
+    for i in 0..数组.length
+        结果[i] = 比较(数组[i], 值)
+    return 结果
+
+fn map(数组: []T, 函数: fn(T) -> R) -> []R
+    return broadcast(数组, 函数)
+
+fn filter(数组: []T, 条件: fn(T) -> bool) -> []T
+    var 结果 = []T{}
+    for i in 0..数组.length
+        if 条件(数组[i])
+            结果.添加(数组[i])
+    return 结果
+
+fn reduce(数组: []T, 初值: T, 累加: fn(T, T) -> T) -> T
+    var 结果 = 初值
+    for i in 0..数组.length
+        结果 = 累加(结果, 数组[i])
+    return 结果
+
+fn sum(数组: []T) -> T
+    return reduce(数组, 0, fn(a, b) => a + b)
+
+fn product(数组: []T) -> T
+    return reduce(数组, 1, fn(a, b) => a * b)
+
+fn any(数组: []bool) -> bool
+    for i in 0..数组.length
+        if 数组[i]
+            return true
+    return false
+
+fn all(数组: []bool) -> bool
+    for i in 0..数组.length
+        if not 数组[i]
+            return false
+    return true
+
+fn where(条件: []bool, 真值: []T, 假值: []T) -> ![]T
+    if 条件.length != 真值.length or 条件.length != 假值.length
+        return err(错误::长度不匹配)
+    var 结果 = make([]T, 条件.length)
+    for i in 0..条件.length
+        结果[i] = 条件[i] ? 真值[i] : 假值[i]
+    return ok(结果)
+
+enum 错误
+    长度不匹配

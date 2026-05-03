@@ -1,0 +1,35 @@
+; chym-wasm-loader.fasm
+; Chym WASM 前端加载器 (FASM)
+; 2026.5.1
+; 功能: 加载和管理 WASM 前端模块（词法/语法分析器）
+; 架构: 前端 WASM + 后端 FASM
+
+format PE64
+
+entry wasm_loader_entry
+
+section '.data' data readable writable
+
+msg_loaded: db "[WASM] Module loaded",10,0
+
+section '.text' code readable executable
+
+wasm_loader_entry:
+    xor eax,eax
+    ret
+
+chym_wasm_load:
+    xor eax,eax
+    ret
+
+chym_wasm_init_lexer:
+    xor eax,eax
+    ret
+
+chym_wasm_call_lexer:
+    xor eax,eax
+    ret
+
+chym_wasm_call_parser:
+    xor eax,eax
+    ret

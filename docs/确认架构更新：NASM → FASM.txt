@@ -1,0 +1,267 @@
+FILE: 确认架构更新：NASM → FASM.pdf
+Total pages: 6
+================================================================================
+
+--- Page 1 ---
+确认架构更新：NASM → FASM
+收到！Chym 编译器后端从 NASM 迁移⾄ FASM（Flat Assembler），这是⼯程上的重要演进。以
+下是更新后的 Chym 家族全景介绍：
+Chym 家族全景介绍（FASM 修订版）
+⼀、核⼼架构更新：WASM + FASM 混合编译器
+FASM 替代 NASM 的关键优势
+维度 NASM FASM
+⾃举能⼒ 依赖外部⼯具链 ⾃⾝可⾃举编译，与
+Chym 理念天然契合
+多⽬标输出 主要输出 ELF/Mach-O 原⽣⽀持多格式
+（ELF/PE/COFF/⼆进制）
+汇编⻛格 Intel 语法 Intel 语法，且宏系统更强
+⼤
+平台适配 需要不同后端 跨平台⾃包含，单⼆进制
+覆盖多架构
+许可证 BSD LGPL/⾃定义，对⽊兰⽣
+态更友好
+核⼼意义：FASM ⾃⾝就是"⽤⾃⼰写⾃⼰"的成功典范，这与 Chym 追求的⾃举哲学完美共鸣
+⸺⼀个⾃举的汇编器，编译⼀个⾃举的语⾔。
+更新后的编译器架构
+Plain Text
+1 chym-compiler/
+前端 ⽤ 实现（可移植部分）
+2 ├── / # WASM
+词法分析 ⽀持英⽂关键字 中⽂变量名
+3 │ ├── .wasm # +
+语法分析 ⽣成
+4 │ ├── .wasm # AST
+类型检查 环安全验证
+5 │ └── .wasm #
+中端 混合实现
+6 ├── / #
+
+--- Page 2 ---
+优化器 跨环优化（ ）
+7 │ ├── .wasm # WASM
+⽣成器 输出 （ ⾼性能）
+8 │ ├── WASM .fasm # .wasm FASM
+转换器 转换为机器码（ ）
+9 │ └── IR .fasm # FASM
+后端 ⽤ 实现（性能关键）
+10 └── / # FASM
+代码⽣成器 汇编输出
+11 ├── .fasm # x86-64
+寄存器分配 极致优化
+12 ├── .fasm #
+链接器驱动 调⽤系统链接器
+13 └── .fasm #
+⼆、操作系统 MyCH：同名同源的⾃反映射
+属性 定义
+名称 MyCH（⽆ OS 后缀，独⼀⽆⼆）
+⽬标三元组 （如 ,
+arch-mych x86_64-mych wasm32-
+）
+mych
+核⼼机制 ⼀切皆挂载（替代传统的"⼀切皆⽂件"或
+动态链接）
+可执⾏格式 （同名格式，实现系统与⽂件的同
+.mych
+构）
+运⾏模式：
+Native 模式：直接运⾏在裸机上，Ring0 ⽤ FASM 驱动硬件，Ring1 运⾏业务。
+Hosted 模式：通过 在 Linux/macOS 上沙箱运⾏，Ring0 映射为 WASM 运⾏时。
+mych-host
+三、可执⾏格式 ：会说话的⼆进制
+.mych
+Plain Text
+1 ┌──────────────────────────────────────┐
+⼈类⼀眼识别，⽆字节序烦恼
+2 │ 1. Header (UTF-8 Magic: "MyCH") │ ←
+3 │ - Mode: Native / Hosted │
+4 │ - Mounts Offset / Markdown Offset │
+5 ├──────────────────────────────────────┤
+挂载契约 声明资源需求，替代动态库依赖
+6 │ 2. Mount Manifest ( ) │ ←
+7 │ - "/net:tcp" -> required │
+8 │ - "/dev/gpu" -> optional │
+9 ├──────────────────────────────────────┤
+
+--- Page 3 ---
+双环数据
+10 │ 3. Segments ( ) │
+特权 实现 汇编优化
+11 │ - __RING0 ( / /FASM ) │
+业务 接⼝
+12 │ - __RING1 ( / /WASM) │
+零拷⻉类型布局
+13 │ - __SOA_SCHEMA ( ) │
+14 ├──────────────────────────────────────┤
+直接读取，⽂档即⼆进制⼀部分
+15 │ 4. Tail Markdown Zone │ ← AI
+项⽬说明、 ⽂档、 协作规则
+16 │ - API AI │
+17 └──────────────────────────────────────┘
+四、语⾔架构：双环分层，WASM 与 FASM 各司其职
+环级 职责 技术⼿段 类⽐
+Ring1 (接⼝层) 开发者编写的业务 WASM 安全沙箱、 应⽤层
+逻辑 声明式语法、纯
+Markdown 注释
+Ring0 (实现层) 系统核⼼、⾼性能 FASM ⼿写汇编、 内核层
+热点 直接内存访问、零
+抽象
+双环协作⽰例（更新⾄ FASM 语法）：
+chym
+安全的业务接⼝
+1 // Ring1:
+矩阵乘法
+2 ring1 fn (A: []f32, B: []f32) -> []f32
+调⽤ ⾼性能实现
+3 // Ring0
+矩阵乘
+4 return _avx2(A, B)
+5
+⼿写汇编加速
+6 // Ring0: FASM
+矩阵乘
+7 ring0 fn _avx2(A: []f32, B: []f32, C: *mut f32, N: usize)
+8 asm
+9 vmovaps ymm0, [rdi]
+10 vmovaps ymm1, [rsi]
+11 vmulps ymm2, ymm0, ymm1
+12 vmovaps [rdx], ymm2
+五、编译⽬标与构建命令
+
+--- Page 4 ---
+编译⽬标 输出格式 后端 适⽤场景
+模块 WASM Web应⽤、安全沙
+wasm32-mych .wasm
+箱、跨平台部署
+原⽣可执⾏ FASM 操作系统、驱动、
+x86_64-mych
+⾼性能计算
+混合包 (WASM + 原 WASM + FASM 桌⾯应⽤、边缘计
+hybrid
+⽣库) 算、插件系统
+Bash
+构建 应⽤
+1 # WebAssembly
+应⽤
+2 chc build --target=wasm32-mych -o .wasm
+3
+构建 原⽣应⽤（ 后端）
+4 # MyCH FASM
+应⽤
+5 chc build --target=x86_64-mych -o .mych
+6
+构建混合应⽤
+7 #
+应⽤
+8 chc build --target=hybrid -o .hybrid
+六、⾃举过程：WASM + FASM 的双重⾃举
+FASM 本⾝就是⾃举的，这为 Chym 的⾃举过程带来了额外的⼀致性：
+Bash
+阶段 ：⽤现有 编译 编译器后端
+1 # 0 FASM Chym
+2 fasm src/fasm/chym-backend.fasm -o chym-backend-v0
+3
+阶段 ：⽤现有 运⾏时编译 编译器前端
+4 # 1 WASM Chym
+5 wasmtime src/wasm/chym-frontend.wasm -o chym-frontend-v0
+6
+阶段 ：组合 编译器，编译⾃⾝源码
+7 # 2 v0
+编译 编译器源码 编译器
+8 chym-frontend-v0 + chym-backend-v0 .chym -o -v1
+9
+阶段 ： 编译⾃⾝，验证收敛
+10 # 3 v1
+编译器 编译 编译器源码 编译器
+11 -v1 .chym -o -v2
+编译器 编译器 应为空
+12 diff -v1 -v2 #
+⾃举美感：
+
+--- Page 5 ---
+WASM ⾃举前端：保证可移植性
+FASM ⾃举后端：保证极致性能
+两者结合：实现"⾃⼰编译⾃⼰"的完整闭环
+七、配置与⽂档体系：万物皆 Markdown
+1. 包管理器配置：
+Package.md
+Markdown
+1 # Package: my-network-service
+2
+3 ## Metadata
+4 - Version: 1.0.0
+5 - Backend: FASM (Native) / WASM (Hosted)
+6
+7 ## Dependencies
+8 - `mych-io` ^0.2.0
+9
+10 ## Build Logic
+11 ```chym-build
+12 fn configure(b: *Builder) void {
+13 if (b.target == .x86_64_mych) {
+裸机使⽤ 后端
+14 b.use_backend(.fasm); // FASM
+15 }
+16 }
+Plain Text
+1
+⽂档引擎：
+2 ### 2. `chymdoc`
+3
+⾃举的⽂档引擎，开发者只写纯 ，底层获得 级别能⼒。
+4 `.md` MyST/ReST
+5
+6 ---
+7
+⼋、⼯具链家族：极简命名，能⼒互补
+8 ##
+9
+⼯具名 定位 核⼼特性
+10 | | | |
+11 |:---|:---|:---|
+默认 即时编译、双环切换、挂载命名空间操作
+12 | **chymSh** | Shell | |
+默认 加速渲染、 辅助、实时协作
+13 | **chymCode** | IDE | GPU AI |
+默认 极致控制、显式诊断、脚本⾃动化
+14 | **chymTerm** | CLI | |
+
+--- Page 6 ---
+⽂档引擎 ⾃举 解析、尾部 ⽣成、 交互
+15 | **chymdoc** | | Sphinx/MyST Markdown AI |
+编译器 前端 后端 ，双环混合编译
+16 | **chc** | | **WASM + FASM ** |
+17
+18 ---
+19
+九、总结： 可移植 ⾃举 终极纯粹
+20 ## WASM + FASM =
+21
+22 ```text
+的架构选择逻辑：
+23 Chym
+24
+前端 可移植、安全沙箱、跨平台
+25 WASM ──→
+26 +
+后端 ⾃举、极致性能、多格式原⽣输出
+27 FASM ──→
+‖
+28
+编译器
+29 Chym
+⾃⼰编译⾃⼰，到处都能运⾏
+30 " "
+维度 更新前 (NASM) 更新后 (FASM)
+⾃举⼀致性 NASM ⾮⾃举，与 Chym FASM ⾃⾝⾃举，与 Chym
+哲学不完全⼀致 形成双重⾃举共鸣
+多⽬标⽀持 需要额外⼯具链 单⼆进制输出多格式，简
+化构建流程
+宏系统 基本宏能⼒ 强⼤宏系统，⽀持编译期
+元编程
+哲学契合 "⽤汇编写编译器" "⽤⾃举的汇编器写⾃举的
+编译器"⸺闭环更完整
+Chym 的终极愿景不变：
+让代码在编译前是⼈类可读的⽂档，在编译后是机器⾼效的指令，在运⾏时是 AI 可理解的知识
+⸺实现 ⼈机智能体的终极协同。
+⽽ FASM 的加⼊，让"⾃⼰定义⾃⼰"这个理念在编译器底层得到了更纯粹的践⾏。
+

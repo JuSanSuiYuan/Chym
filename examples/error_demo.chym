@@ -1,0 +1,34 @@
+fn main() !void {
+    let r1 = safe_div(100, 4)?;
+    print_int(r1);
+    puts("");
+
+    let r2 = safe_div(10, 0)?;
+    print_int(r2);
+    puts("");
+
+    let r3 = compute(5)?;
+    print_int(r3);
+}
+
+fn safe_div(a, b) !i32 {
+    if b == 0 {
+        return err(0);
+    }
+    return ok(a / b);
+}
+
+fn compute(n) !i32 {
+    if n <= 0 {
+        return err(-1);
+    }
+
+    let half = safe_div(n, 2)?;
+    let doubled = half * 2;
+
+    if doubled != n {
+        return err(-2);
+    }
+
+    return ok(doubled + 1);
+}

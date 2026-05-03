@@ -1,0 +1,7 @@
+fn test_simple_int() {
+  print_int(1);
+}
+
+fn main() {
+  test_simple_int();
+}

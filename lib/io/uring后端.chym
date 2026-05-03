@@ -1,0 +1,307 @@
+ring1 module chym::io::uring后端
+
+import 异步
+
+struct uring运行时
+    var 环描述符: i32
+    var 提交队列: *提交队列
+    var 完成队列: *完成队列
+    var 队列深度: u32
+    var 已提交: u32
+    var 已完成: u32
+    var 标志: u32
+    var 内存映射: *u8
+    var 运行中: bool
+
+struct 提交队列
+    var 环: *uring环头部
+    var 条目: []提交队列项
+    var 数量: u32
+    var 掩码: u32
+    var 标志: u32
+
+struct 完成队列
+    var 环: *uring环头部
+    var 条目: []完成队列项
+    var 数量: u32
+    var 掩码: u32
+    var 标志: u32
+
+struct uring环头部
+    var 头: u32
+    var 尾: u32
+    var 溢出: u32
+    var 标志: u32
+
+ring1 soa 提交队列项
+    var 操作码: u8
+    var 标志: u8
+    var 文件描述符: i32
+    var 偏移量: u64
+    var 地址: u64
+    var 长度: u32
+    var 用户数据: u64
+
+struct 完成队列项
+    var 用户数据: u64
+    var 结果: i64
+    var 标志: u32
+
+enum uring操作码
+    空操作 = 0
+    读v = 1
+    写v = 2
+    固定读 = 3
+    固定写 = 4
+    接受 = 5
+    连接 = 6
+    取消 = 7
+    超时 = 8
+    超时移除 = 9
+
+enum uring标志
+    无标志 = 0
+    io_uring_enter_get_events = 1
+    io_uring_enter_iopoll = 2
+    提交队列忽略完成 = 4
+    完成队列需要填充 = 8
+
+fn uring运行时::创建(队列深度: u32) -> uring运行时
+    let 环fd = io_uring_setup(队列深度)
+    let 映射 = 映射环内存(环fd, 队列深度)
+    
+    var sq = 创建提交队列(映射, 队列深度)
+    var cq = 创建完成队列(映射, 队列深度)
+    
+    var 运行时 = uring运行时 {
+        .环描述符 = 环fd,
+        .提交队列 = sq,
+        .完成队列 = cq,
+        .队列深度 = 队列深度,
+        .已提交 = 0,
+        .已完成 = 0,
+        .标志 = 0,
+        .内存映射 = 映射,
+        .运行中 = true
+    }
+    
+    return 运行时
+
+fn uring运行时::停止(self: *Self)
+    self.运行中 = false
+    
+    if self.环描述符 >= 0
+        chym_runtime_close(self.环描述符)
+        self.环描述符 = -1
+
+fn uring运行时::读取(self: *Self, 描述符: i32, 缓冲: []u8) -> !usize
+    let 请求 = 创建提交请求()
+    请求.操作码 = u8(uring操作码::读v)
+    请求.文件描述符 = 描述符
+    请求.地址 = 缓冲.起始地址
+    请求.长度 = u32(缓冲.长度)
+    请求.偏移量 = 0
+    请求.用户数据 = self.已提交
+    
+    self.提交队列.推入(请求)
+    self.已提交 = self.已提交 + 1
+    
+    self.刷新提交()
+    
+    loop
+        let 完成 = self.等待完成()
+        if 完成 != nil
+            if 完成.结果 >= 0
+                return ok(usize(完成.结果))
+            else
+                return err(i32(完成.结果))
+        chym_runtime_yield()
+
+fn uring运行时::写入(self: *Self, 描述符: i32, 数据: []const u8) -> !void
+    let 请求 = 创建提交请求()
+    请求.操作码 = u8(uring操作码::写v)
+    请求.文件描述符 = 描述符
+    请求.地址 = 数据.起始地址
+    请求.长度 = u32(数据.长度)
+    请求.偏移量 = 0
+    请求.用户数据 = self.已提交
+    
+    self.提交队列.推入(请求)
+    self.已提交 = self.已提交 + 1
+    
+    self.刷新提交()
+    
+    loop
+        let 完成 = self.等待完成()
+        if 完成 != nil
+            if 完成.结果 >= 0
+                return ok()
+            else
+                return err(i32(完成.结果))
+        chym_runtime_yield()
+
+fn uring运行时::接受连接(self: *Self, 描述符: i32) -> !i32
+    let 请求 = 创建提交请求()
+    请求.操作码 = u8(uring操作码::接受)
+    请求.文件描述符 = 描述符
+    请求.地址 = 0
+    请求.长度 = 0
+    请求.偏移量 = 0
+    请求.用户数据 = self.已提交
+    
+    self.提交队列.推入(请求)
+    self.已提交 = self.已提交 + 1
+    
+    self.刷新提交()
+    
+    loop
+        let 完成 = self.等待完成()
+        if 完成 != nil
+            if 完成.结果 >= 0
+                return ok(i32(完成.结果))
+            else
+                return err(i32(完成.结果))
+        chym_runtime_yield()
+
+fn uring运行时::关闭(self: *Self, 描述符: i32) -> !void
+    return ok()
+
+fn uring运行时::刷新提交(self: *Self)
+    if self.提交队列.获取待提交数() == 0
+        return
+    
+    let 需要 = self.提交队列.获取待提交数()
+    let 结果 = io_uring_enter(self.环描述符, 需要, 1, uring标志::无标志)
+    
+    if 结果 < 0
+        panic("io_uring_enter 失败")
+
+fn uring运行时::等待完成(self: *Self) -> *完成队列项
+    return self.完成队列.弹出()
+
+fn 创建提交队列(内存: *u8, 深度: u32) -> *提交队列
+    var 队列 = 提交队列 {
+        .环 = uring环头部指针(内存),
+        .条目 = 创建提交项数组(深度),
+        .数量 = 深度,
+        .掩码 = 深度 - 1,
+        .标志 = 0
+    }
+    return &队列
+
+fn 创建完成队列(内存: *u8, 深度: u32) -> *完成队列
+    var 偏移量 = 计算cq偏移(深度)
+    var 队列 = 完成队列 {
+        .环 = uring环头部指针(内存 + 偏移量),
+        .条目 = 创建完成项数组(深度),
+        .数量 = 深度,
+        .掩码 = 深度 - 1,
+        .标志 = 0
+    }
+    return &队列
+
+fn 提交队列::推入(self: *Self, 请求: 提交队列项)
+    let 尾 = self.环.尾
+    let 索引 = 尾 & self.掩码
+    
+    self.条目[索引] = 请求
+    
+    self.环.尾 = 尾 + 1
+    内存屏障()
+
+fn 提交队列::获取待提交数(self: *Self) -> u32
+    return self.环.尾 - self.环.头
+
+fn 完成队列::弹出(self: *Self) -> *完成队列项
+    if self.环.头 == self.环.尾
+        return nil
+    
+    let 头 = self.环.头
+    let 索引 = 头 & self.掩码
+    
+    self.环.头 = 头 + 1
+    
+    return &self.条目[索引]
+
+fn 创建提交请求() -> 提交队列项
+    return 提交队列项 {
+        .操作码 = 0,
+        .标志 = 0,
+        .文件描述符 = 0,
+        .偏移量 = 0,
+        .地址 = 0,
+        .长度 = 0,
+        .用户数据 = 0
+    }
+
+fn io_uring_setup(队列深度: u32) -> i32
+    return chym_runtime_io_uring_setup(队列深度)
+
+fn io_uring_enter(描述符: i32, 提交数: u32, 等待数: u32, 标志: u32) -> i32
+    return chym_runtime_io_uring_enter(描述符, 提交数, 等待数, 标志)
+
+fn 映射环内存(描述符: i32, 深度: u32) -> *u8
+    return chym_runtime_mmap_uring(描述符, 深度)
+
+fn 内存屏障()
+    run0
+        asm
+            sfence
+
+fn uring环头部指针(内存: *u8) -> *uring环头部
+    return (*uring环头部)(内存)
+
+fn 计算cq偏移(sq深度: u32) -> usize
+    return usize(sq深度) * 16
+
+fn 创建提交项数组(深度: u32) -> []提交队列项
+    var 数组 = []提交队列项{}
+    var i: u32 = 0
+    while i < 深度
+        数组.添加(创建提交请求())
+        i = i + 1
+    return 数组
+
+fn 创建完成项数组(深度: u32) -> []完成队列项
+    var 数组 = []完成队列项{}
+    var i: u32 = 0
+    while i < 深度
+        数组.添加(完成队列项 {
+            .用户数据 = 0,
+            .结果 = 0,
+            .标志 = 0
+        })
+        i = i + 1
+    return 数组
+
+ring0 module chym::io::uring加速
+
+ring0 fn 提交请求优化(环: *uring运行时, 请求: *提交队列项)
+    run0
+        let 尾指针 = 环.提交队列.环.尾
+        let 索引 = 尾指针 & 环.提交队列.掩码
+        
+        asm
+            mov rax, 请求
+            mov rcx, [rax + 0]
+            mov rdx, 环.提交队列.条目
+            mov r8, 索引
+            shl r8, 5
+            add rdx, r8
+            mov [rdx], rcx
+            sfence
+        
+        环.提交队列.环.尾 = 尾指针 + 1
+
+ring0 fn 内存屏障优化()
+    run0
+        asm
+            mfence
+            sfence
+            lfence
+
+extern fn chym_runtime_io_uring_setup(队列深度: u32) -> i32
+extern fn chym_runtime_io_uring_enter(描述符: i32, 提交数: u32, 等待数: u32, 标志: u32) -> i32
+extern fn chym_runtime_mmap_uring(描述符: i32, 深度: u32) -> *u8
+extern fn chym_runtime_close(描述符: i32) -> i32
+extern fn chym_runtime_yield()

@@ -1,0 +1,37 @@
+ring1 module ECS游戏演示
+
+import ECS
+
+fn main() !void
+    let 世界 = ECS::World::new()
+
+    let 玩家 = 世界.create()
+    玩家.add(ECS::位置 { x=0.0, y=0.0, z=0.0 })
+    玩家.add(ECS::速度 { vx=10.0, vy=5.0, vz=0.0 })
+    玩家.add(ECS::生命值 { hp=100, max_hp=100 })
+    玩家.add(ECS::渲染 { 网格="player.glb", 材质="metal", 可见=true })
+
+    for i in 0..10
+        let 敌人 = 世界.create()
+        敌人.add(ECS::位置 { x=f32(i * 2), y=0.0, z=0.0 })
+        敌人.add(ECS::速度 { vx=2.0, vy=1.0, vz=0.0 })
+        敌人.add(ECS::生命值 { hp=50, max_hp=50 })
+        敌人.add(ECS::刚体 { 质量=1.0, 半径=0.5, 弹性=0.8 })
+
+    println!("创建了 {} 个实体", 世界.实体列表.length)
+
+    let delta_time = 0.016
+
+    let 物理查询 = 世界.query([type(ECS::位置), type(ECS::速度)])
+    ECS::物理系统(物理查询, delta_time)
+
+    let 渲染查询 = 世界.query([type(ECS::位置), type(ECS::渲染)])
+    ECS::渲染系统(渲染查询)
+
+    let 位置 = 玩家.get(type(ECS::位置)) as *ECS::位置
+    println!("玩家位置: ({}, {}, {})", 位置.x, 位置.y, 位置.z)
+
+    世界.destroy(玩家)
+    println!("销毁后剩余 {} 个实体", 世界.实体列表.length)
+
+    return

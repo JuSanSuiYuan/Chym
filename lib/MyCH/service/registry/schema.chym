@@ -1,0 +1,244 @@
+ring1 module mych::service::registry::schema
+
+pub trait Schema
+    fn id() -> u64
+    fn validate(data: []u8) -> bool
+    fn default() -> Self
+    fn serialize(value: Self) -> []u8
+    fn deserialize(data: []u8) -> !Self
+
+pub struct StringSchema
+pub struct IntSchema
+    min: i64
+    max: i64
+
+pub struct BoolSchema
+pub struct EnumSchema
+    variants: []str
+
+pub struct BytesSchema
+    max_size: usize
+
+pub struct FloatSchema
+    min: f64
+    max: f64
+
+pub struct ArraySchema
+    element_schema_id: u64
+    min_length: usize
+    max_length: usize
+
+pub struct StructSchema
+    field_schemas: []FieldSchema
+
+pub struct FieldSchema
+    name: str
+    schema_id: u64
+    offset: usize
+
+var type_registry: Map(u64, SchemaDescriptor)
+var type_id_counter: u64 = 0x100
+
+struct SchemaDescriptor
+    schema_id: u64
+    name: str
+    validate_fn: fn([]u8) -> bool
+    serialize_fn: fn(*void) -> []u8
+    deserialize_fn: fn([]u8) -> !*void
+
+pub fn register_type(id: u64, schema: Schema)
+    类型注册表[id] = SchemaDescriptor{
+        schema_id = id,
+        name = get_schema_name(schema),
+        validate_fn = make_validator(schema),
+        serialize_fn = make_serializer(schema),
+        deserialize_fn = make_deserializer(schema)
+    }
+
+pub fn get_type(id: u64) -> SchemaDescriptor
+    return 类型注册表[id]
+
+pub fn validate(data: []u8, schema_id: u64) -> bool
+    if not 类型注册表.contains(schema_id)
+        return false
+    let desc = 类型注册表[schema_id]
+    return desc.validate_fn(data)
+
+pub fn serialize_value(value: *void, schema_id: u64) -> []u8
+    if not 类型注册表.contains(schema_id)
+        return []
+    let desc = 类型注册表[schema_id]
+    return desc.serialize_fn(value)
+
+pub fn deserialize_value(data: []u8, schema_id: u64) -> !*void
+    if not 类型注册表.contains(schema_id)
+        return 错误("未知的Schema ID: {schema_id}")
+    let desc = 类型注册表[schema_id]
+    return desc.deserialize_fn(data)
+
+pub fn register_schema[T: Schema](name: str) -> u64
+    let id = type_id_counter
+    type_id_counter += 1
+    let desc = SchemaDescriptor{
+        schema_id = id,
+        name = name,
+        validate_fn = make_validator(T::default()),
+        serialize_fn = make_serializer(T::default()),
+        deserialize_fn = make_deserializer(T::default())
+    }
+    类型注册表[id] = desc
+    return id
+
+impl Schema for StringSchema
+    fn id() -> u64
+        return 0x01
+
+    fn validate(data: []u8) -> bool
+        return data.length > 0 and data.length < 65536
+
+    fn default() -> Self
+        return StringSchema{}
+
+    fn serialize(value: Self) -> []u8
+        return value.as_bytes()
+
+    fn deserialize(data: []u8) -> !Self
+        return StringSchema{}
+
+impl Schema for IntSchema
+    fn id() -> u64
+        return 0x02
+
+    fn validate(data: []u8) -> bool
+        if data.length != 8
+            return false
+        return true
+
+    fn default() -> Self
+        return IntSchema{min = 0, max = i64.MAX}
+
+    fn serialize(value: Self) -> []u8
+        return int_to_bytes(value)
+
+    fn deserialize(data: []u8) -> !Self
+        return bytes_to_int(data)
+
+impl Schema for BoolSchema
+    fn id() -> u64
+        return 0x03
+
+    fn validate(data: []u8) -> bool
+        return data.length == 1
+
+    fn default() -> Self
+        return BoolSchema{}
+
+    fn serialize(value: Self) -> []u8
+        return [if value then 1 else 0]
+
+    fn deserialize(data: []u8) -> !Self
+        return data[0] != 0
+
+impl Schema for EnumSchema
+    fn id() -> u64
+        return 0x04
+
+    fn validate(data: []u8) -> bool
+        return data.length == 8
+
+    fn default() -> Self
+        return EnumSchema{variants = []str{}}
+
+    fn serialize(value: Self) -> []u8
+        return int_to_bytes(value as i64)
+
+    fn deserialize(data: []u8) -> !Self
+        return EnumSchema{variants = []str{}}
+
+impl Schema for BytesSchema
+    fn id() -> u64
+        return 0x05
+
+    fn validate(data: []u8) -> bool
+        return data.length < 1024 * 1024
+
+    fn default() -> Self
+        return BytesSchema{max_size = 1024 * 1024}
+
+    fn serialize(value: Self) -> []u8
+        return value
+
+    fn deserialize(data: []u8) -> !Self
+        return data
+
+pub fn get_schema_id[T: Schema]() -> u64
+    return T::id()
+
+fn get_schema_name(schema: Schema) -> str
+    match schema type
+        StringSchema => return "String"
+        IntSchema => return "Int"
+        BoolSchema => return "Bool"
+        EnumSchema => return "Enum"
+        BytesSchema => return "Bytes"
+        _ => return "Unknown"
+
+fn make_validator(schema: Schema) -> fn([]u8) -> bool
+    return fn(data: []u8) -> bool
+        return schema.validate(data)
+
+fn make_serializer(schema: Schema) -> fn(*void) -> []u8
+    return fn(value: *void) -> []u8
+        return schema.serialize(value as *schema)
+
+fn make_deserializer(schema: Schema) -> fn([]u8) -> !*void
+    return fn(data: []u8) -> !*void
+        let result = schema.deserialize(data).or_return?
+        return &result
+
+fn int_to_bytes(value: i64) -> []u8
+    return [
+        (value & 0xFF) as u8,
+        ((value >> 8) & 0xFF) as u8,
+        ((value >> 16) & 0xFF) as u8,
+        ((value >> 24) & 0xFF) as u8,
+        ((value >> 32) & 0xFF) as u8,
+        ((value >> 40) & 0xFF) as u8,
+        ((value >> 48) & 0xFF) as u8,
+        ((value >> 56) & 0xFF) as u8
+    ]
+
+fn bytes_to_int(data: []u8) -> !i64
+    if data.length < 8
+        return 错误("数据长度不足")
+    var result: i64 = 0
+    result = result | (data[0] as i64)
+    result = result | ((data[1] as i64) << 8)
+    result = result | ((data[2] as i64) << 16)
+    result = result | ((data[3] as i64) << 24)
+    result = result | ((data[4] as i64) << 32)
+    result = result | ((data[5] as i64) << 40)
+    result = result | ((data[6] as i64) << 48)
+    result = result | ((data[7] as i64) << 56)
+    return result
+
+pub fn deserialize[T: Schema](data: []u8) -> !T
+    return T::deserialize(data)
+
+pub fn serialize[T: Schema](value: T) -> []u8
+    return value.serialize()
+
+pub fn create_string_schema() -> StringSchema
+    return StringSchema{}
+
+pub fn create_int_schema(min: i64, max: i64) -> IntSchema
+    return IntSchema{min = min, max = max}
+
+pub fn create_bool_schema() -> BoolSchema
+    return BoolSchema{}
+
+pub fn create_enum_schema(variants: []str) -> EnumSchema
+    return EnumSchema{variants = variants}
+
+pub fn create_bytes_schema(max_size: usize) -> BytesSchema
+    return BytesSchema{max_size = max_size}

@@ -1,0 +1,110 @@
+ring1 module mych::service::net
+
+import mych::frame
+
+pub struct 网络接口
+    名称: str
+    mac地址: [u8; 6]
+    ipv4地址: [u8; 4]
+    状态: 接口状态
+
+pub enum 接口状态
+    关闭
+    打开
+    运行
+    测试
+
+pub struct TCP套接字
+    本地端口: u16
+    远程端口: u16
+    远程地址: [u8; 4]
+    本地地址: [u8; 4]
+    网络接口: *网络接口
+    状态: 套接字状态
+
+pub enum 套接字状态
+    关闭
+    监听
+    已连接
+    等待关闭
+
+pub fn 初始化网络栈()
+    let 网卡列表 = run0 frame::枚举PCI设备(类 = 网络)
+    for 网卡 in 网卡列表
+        let 驱动 = 加载驱动(网卡)
+        驱动.初始化()
+
+pub fn 发送TCP数据包(套接字: TCP套接字, 数据: []u8) -> !void
+    let 包 = 构建IP包(套接字.远程地址, 协议 = 协议类型::TCP)
+    let tcp段 = 构建TCP段(套接字.本地端口, 套接字.远程端口, 数据)
+    run0 frame::发送网络帧(网卡的套接字.网络接口, 数据 = 包.合并).or_return?
+
+pub fn 接收TCP数据包(套接字: TCP套接字) -> ![]u8
+    let 帧 = run0 frame::接收网络帧(套接字.网络接口).or_return?
+    if 帧.协议 != 协议类型::TCP
+        return 错误("非TCP数据包")
+    return 解析TCP段(帧.数据)
+
+pub fn 创建TCPS套接字(本地地址: [u8; 4], 本地端口: u16) -> !TCP套接字
+    return TCP套接字{
+        本地端口 = 本地端口,
+        远程端口 = 0,
+        远程地址 = [0, 0, 0, 0],
+        本地地址 = 本地地址,
+        网络接口 = 获取默认网络接口().or_return?,
+        状态 = 套接字状态::关闭
+    }
+
+pub fn 监听(套接字: *TCP套接字) -> !void
+    套接字.状态 = 套接字状态::监听
+
+pub fn 接受连接(套接字: *TCP套接字) -> !TCP套接字
+    if 套接字.状态 != 套接字状态::监听
+        return 错误("套接字未在监听")
+    let 客户端 = run0 frame::等待连接(套接字).or_return?
+    return 客户端
+
+pub enum 协议类型
+    ICMP
+    TCP
+    UDP
+
+struct IP包
+    源地址: [u8; 4]
+    目标地址: [u8; 4]
+    协议: 协议类型
+    数据: []u8
+
+struct TCP段
+    源端口: u16
+    目标端口: u16
+    序列号: u32
+    确认号: u32
+    标志: u8
+    数据: []u8
+
+fn 构建IP包(目标地址: [u8; 4], 协议: 协议类型) -> IP包
+    return IP包{
+        源地址 = 获取默认网络接口().or_return?.ipv4地址,
+        目标地址 = 目标地址,
+        协议 = 协议,
+        数据 = []
+    }
+
+fn 构建TCP段(源端口: u16, 目标端口: u16, 数据: []u8) -> TCP段
+    return TCP段{
+        源端口 = 源端口,
+        目标端口 = 目标端口,
+        序列号 = 0,
+        确认号 = 0,
+        标志 = 0x02,
+        数据 = 数据
+    }
+
+fn 解析TCP段(数据: []u8) -> ![]u8
+    if 数据.长度 < 20
+        return 错误("TCP段太短")
+    return 数据[20..]
+
+fn 获取默认网络接口() -> !*网络接口
+    return frame::获取默认网络接口()

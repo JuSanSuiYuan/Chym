@@ -1,0 +1,171 @@
+ring1 module mych::service::serdes
+
+pub struct SOASchema
+    类型ID: u64
+    字段偏移量: []usize
+    字段大小: []usize
+    null_bitmap偏移: usize
+
+pub struct 序列化头部
+    schema_id: u64
+    元素数量: u64
+    总大小: u64
+    数据偏移: u64
+    null偏移: u64
+
+pub fn 初始化序列化服务()
+    注册内置类型()
+
+fn 注册内置类型()
+    注册类型(类型ID::字符串, 字符串Schema())
+    注册类型(类型ID::整数, 整数Schema())
+    注册类型(类型ID::浮点数, 浮点数Schema())
+
+pub fn soa_to_bytes<T: soa>(数据: soa T) -> []u8
+    let 头部 = 序列化头部{
+        schema_id = T::类型ID,
+        元素数量 = 数据.长度,
+        总大小 = 计算大小(数据),
+        数据偏移 = 计算头部大小(),
+        null偏移 = 计算null偏移(数据)
+    }
+    let 结果 = 分配输出缓冲区(头部.总大小)
+    写入头部(结果, 头部)
+    复制数据到缓冲区(结果, 数据, 头部.数据偏移)
+    if 数据.有null
+        复制null位图(结果, 数据, 头部.null偏移)
+    return 结果
+
+pub fn map_as_soa<T: soa>(字节流: []u8) -> !soa_view<T>
+    let 头部 = 解析头部(字节流).or_return?
+    if 头部.schema_id != T::类型ID
+        return 错误("类型不匹配")
+    if 头部.元素数量 == 0
+        return 错误("元素数量为0")
+    return soa_view<T>{
+        指针 = 字节流.指针 + 头部.数据偏移,
+        长度 = 头部.元素数量,
+        null_bitmap = if 头部.null偏移 > 0 then 字节流.指针 + 头部.null偏移 else 0
+    }
+
+pub struct soa_view<T>
+    指针: *u8
+    长度: u64
+    null_bitmap: *u8
+
+impl<T> soa_view<T>
+    pub fn 获取长度(self) -> u64
+        return self.长度
+
+    pub fn is_null(self, 索引: u64) -> bool
+        if self.null_bitmap == 0
+            return false
+        let 字节位置 = 索引 / 8
+        let 位位置 = 索引 % 8
+        let 字节 = self.null_bitmap[字节位置]
+        return (字节 & (1 << 位位置)) != 0
+
+    pub fn 获取字段(self, 索引: u64, 字段偏移: usize) -> *u8
+        return self.指针 + 索引 * 字段偏移
+
+pub fn 拼接视图(头部: []u8, 数据: []u8) -> []u8
+    let 结果 = 分配输出缓冲区(头部.长度 + 数据.长度)
+    复制内存(结果, 头部, 0, 0, 头部.长度)
+    复制内存(结果, 数据, 头部.长度, 0, 数据.长度)
+    return 结果
+
+fn 分配输出缓冲区(大小: usize) -> []u8
+    run0 asm
+        mov rdi, [大小]
+        call chym_runtime_malloc
+        ret
+
+fn 复制内存(目标: []u8, 源: []u8, 目标偏移: usize, 源偏移: usize, 大小: usize)
+    var i = 0
+    while i < 大小
+        目标[目标偏移 + i] = 源[源偏移 + i]
+        i += 1
+
+fn 计算头部大小() -> u64
+    return 48
+
+fn 计算大小<T: soa>(数据: soa T) -> u64
+    return 计算头部大小() + 数据.底层内存大小 + (if 数据.有null then 数据.长度 / 8 else 0)
+
+fn 写入头部(缓冲区: []u8, 头部: 序列化头部)
+    写入u64(缓冲区, 0, 头部.schema_id)
+    写入u64(缓冲区, 8, 头部.元素数量)
+    写入u64(缓冲区, 16, 头部.总大小)
+    写入u64(缓冲区, 24, 头部.数据偏移)
+    写入u64(缓冲区, 32, 头部.null偏移)
+
+fn 解析头部(字节流: []u8) -> !序列化头部
+    if 字节流.长度 < 48
+        return 错误("缓冲区太小")
+    return 序列化头部{
+        schema_id = 读取u64(字节流, 0),
+        元素数量 = 读取u64(字节流, 8),
+        总大小 = 读取u64(字节流, 16),
+        数据偏移 = 读取u64(字节流, 24),
+        null偏移 = 读取u64(字节流, 32)
+    }
+
+fn 读取u64(字节流: []u8, 偏移: u64) -> u64
+    return 字节流[偏移] as u64
+        | (字节流[偏移 + 1] as u64 << 8)
+        | (字节流[偏移 + 2] as u64 << 16)
+        | (字节流[偏移 + 3] as u64 << 24)
+        | (字节流[偏移 + 4] as u64 << 32)
+        | (字节流[偏移 + 5] as u64 << 40)
+        | (字节流[偏移 + 6] as u64 << 48)
+        | (字节流[偏移 + 7] as u64 << 56)
+
+fn 写入u64(缓冲区: []u8, 偏移: u64, 值: u64)
+    缓冲区[偏移] = (值 & 0xFF) as u8
+    缓冲区[偏移 + 1] = ((值 >> 8) & 0xFF) as u8
+    缓冲区[偏移 + 2] = ((值 >> 16) & 0xFF) as u8
+    缓冲区[偏移 + 3] = ((值 >> 24) & 0xFF) as u8
+    缓冲区[偏移 + 4] = ((值 >> 32) & 0xFF) as u8
+    缓冲区[偏移 + 5] = ((值 >> 40) & 0xFF) as u8
+    缓冲区[偏移 + 6] = ((值 >> 48) & 0xFF) as u8
+    缓冲区[偏移 + 7] = ((值 >> 56) & 0xFF) as u8
+
+fn 复制数据到缓冲区<T: soa>(缓冲区: []u8, 数据: soa T, 偏移: u64)
+    复制内存(缓冲区, 数据.底层内存, 偏移, 0, 数据.底层内存大小)
+
+fn 复制null位图<T: soa>(缓冲区: []u8, 数据: soa T, 偏移: u64)
+    复制内存(缓冲区, 数据.null_bitmap, 偏移, 0, 数据.长度 / 8)
+
+fn 注册类型(id: u64, schema: SOASchema)
+    类型注册表[id] = schema
+
+var 类型注册表: [256]SOASchema
+
+enum 类型ID
+    字符串 = 1
+    整数 = 2
+    浮点数 = 3
+
+fn 字符串Schema() -> SOASchema
+    return SOASchema{
+        类型ID = 1,
+        字段偏移量 = [0],
+        字段大小 = [8],
+        null_bitmap偏移 = 16
+    }
+
+fn 整数Schema() -> SOASchema
+    return SOASchema{
+        类型ID = 2,
+        字段偏移量 = [0],
+        字段大小 = [8],
+        null_bitmap偏移 = 16
+    }
+
+fn 浮点数Schema() -> SOASchema
+    return SOASchema{
+        类型ID = 3,
+        字段偏移量 = [0],
+        字段大小 = [8],
+        null_bitmap偏移 = 16
+    }

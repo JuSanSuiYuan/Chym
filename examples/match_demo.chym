@@ -1,0 +1,8 @@
+ring1 module PatternDemo
+
+fn main() !void
+    let data = Option::Some(42)
+    match data
+        Some(val) => println!("Value: {}", val)
+        None => println!("No value")
+    return

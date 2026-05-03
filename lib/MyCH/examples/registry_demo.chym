@@ -1,0 +1,126 @@
+ring1 module mych::examples::registry_demo
+
+import mych::service::registry
+
+pub fn demo_basic_operations()
+    registry::init()
+
+    registry::write("/apps/editor/config/theme", "dark".as_bytes(), 0x01)
+    registry::write("/apps/editor/config/font_size", int_to_bytes(14), 0x02)
+    registry::write("/apps/editor/config/autosave", [1], 0x03)
+
+    match registry::read("/apps/editor/config/theme")
+        Ok(value) => print("主题: {bytes_to_string(value)}")
+        Err(e) => print("读取失败: {e}")
+
+    let paths = registry::list_paths("/apps/editor/config/")
+    print("配置项数量: {paths.length}")
+
+    if registry::exists("/apps/editor/config/theme")
+        print("主题配置存在")
+
+    registry::remove("/apps/editor/config/autosave")
+
+pub fn demo_watch()
+    registry::init()
+
+    let watcher_id = registry::watch("/apps/editor/config/theme", fn(path: str, value: []u8)
+        print("配置变更: {path} = {bytes_to_string(value)}")
+    )
+
+    registry::write("/apps/editor/config/theme", "light".as_bytes(), 0x01)
+
+    registry::unwatch(watcher_id)
+
+pub fn demo_transaction()
+    registry::init()
+
+    let tx = registry::begin_transaction("更新编辑器配置")
+
+    registry::write("/apps/editor/config/theme", "dark".as_bytes(), 0x01)
+    registry::write("/apps/editor/config/font_size", int_to_bytes(16), 0x02)
+    registry::write("/apps/editor/config/tab_size", int_to_bytes(4), 0x02)
+
+    registry::commit_transaction(&tx)
+
+    print("事务提交成功")
+
+pub fn demo_generation()
+    registry::init()
+
+    registry::write("/system/services/httpd/enabled", [1], 0x03)
+    registry::write("/system/services/httpd/port", int_to_bytes(8080), 0x02)
+
+    let gen_id = registry::create_generation("初始服务配置")
+
+    registry::write("/system/services/httpd/enabled", [0], 0x03)
+    registry::write("/system/services/httpd/port", int_to_bytes(9090), 0x02)
+
+    let info = registry::list_generations()
+    print("世代数量: {info.length}")
+
+    registry::rollback_to_generation(gen_id)
+
+    print("已回滚到世代 {gen_id}")
+
+pub fn demo_compare_and_swap()
+    registry::init()
+
+    registry::write("/apps/counter/value", int_to_bytes(0), 0x02)
+
+    let old = int_to_bytes(0)
+    let new = int_to_bytes(1)
+
+    if registry::compare_and_swap("/apps/counter/value", old, new)
+        print("CAS 成功")
+    else
+        print("CAS 失败")
+
+pub fn demo_soa_view()
+    registry::init()
+
+    let data = create_sample_soa_data()
+    registry::write("/apps/players/data", data, 0x10)
+
+    match registry::read("/apps/players/data")
+        Ok(bytes) => print("SOA数据长度: {bytes.length}")
+        Err(e) => print("读取失败")
+
+pub fn demo_secrets()
+    registry::secrets::init_vault()
+
+    registry::store_password("gmail", "user@example.com", "secret123")
+
+    match registry::get_password("gmail", "user@example.com")
+        Ok(pwd) => print("密码: {pwd}")
+        Err(e) => print("获取失败: {e}")
+
+pub type Player
+    name: str
+    score: i32
+    level: u8
+
+soa struct Player
+    names: []str
+    scores: []i32
+    levels: []u8
+
+fn create_sample_soa_data() -> []u8
+    return []u8{1, 2, 3}
+
+fn int_to_bytes(value: i32) -> []u8
+    return [
+        (value & 0xFF) as u8,
+        ((value >> 8) & 0xFF) as u8,
+        ((value >> 16) & 0xFF) as u8,
+        ((value >> 24) & 0xFF) as u8
+    ]
+
+fn bytes_to_string(data: []u8) -> str
+    var result = ""
+    for byte in data
+        result = result + char(byte)
+    return result
+
+fn char(b: u8) -> str
+    return str::from_char(b)

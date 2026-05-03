@@ -1,0 +1,52 @@
+# struct + SOA 功能测试
+
+struct Point {
+    x: i32
+    y: i32
+}
+
+soa Positions {
+    xs: i32
+    ys: i32
+}
+
+fn test_struct() {
+    let p = Point { x: 10, y: 20 };
+    print_int(p.x);
+    puts("");
+    print_int(p.y);
+    puts("");
+
+    p.x = 100;
+    puts("after assign:");
+    print_int(p.x);
+    puts("");
+}
+
+fn test_soa() {
+    var i = 0;
+    puts("loop start");
+    while i < 4 {
+        Positions.xs[i] = i * 10;
+        Positions.ys[i] = i * 20;
+        i = i + 1;
+    }
+    puts("soa write done");
+
+    print_int(Positions.xs[0]);
+    puts(",");
+    print_int(Positions.xs[3]);
+    puts("");
+
+    print_int(Positions.ys[1]);
+    puts(",");
+    print_int(Positions.ys[2]);
+    puts("");
+}
+
+fn main() {
+    test_struct();
+    puts("---");
+    test_soa();
+    puts("all done");
+}

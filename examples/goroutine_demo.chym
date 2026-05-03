@@ -1,0 +1,27 @@
+ring1 module 并发演示
+
+import 并发
+
+fn 工作者(通道: channel<i32>)
+    for i in 0..10
+        通道 <- i * 2
+    通道 <- -1
+
+fn main() !void
+    let 通道 = 并发::make(channel<i32>, 5)
+
+    spawn 工作者(通道)
+    spawn 工作者(通道)
+
+    var 接收计数 = 0
+    loop
+        let 值 <- 通道
+        if 值 < 0
+            接收计数 = 接收计数 + 1
+            if 接收计数 >= 2
+                break
+        else
+            println!("收到: {}", 值)
+
+    println!("完成")
+    return

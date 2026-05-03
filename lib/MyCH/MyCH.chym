@@ -1,0 +1,35 @@
+ring0 module mych
+
+import mych::frame
+import mych::service
+import mych::host
+import mych::baremetal
+
+pub enum 运行模式
+    宿主模式
+    裸机模式
+
+pub struct MyCH版本
+    major: u32
+    minor: u32
+    patch: u32
+
+pub fn 获取版本() -> MyCH版本
+    return MyCH版本{ major = 1, minor = 0, patch = 0 }
+
+pub fn 获取运行模式() -> 运行模式
+    run0 asm
+        cmp qword [运行时模式指针], 1
+        je 裸机模式
+        jmp 宿主模式
+
+pub fn 初始化(模式: 运行模式) -> !void
+    match 模式
+        宿主模式 => mych::host::初始化()
+        裸机模式 => mych::baremetal::初始化()
+
+pub fn 智能后端选择() -> 运行模式
+    let 检测结果 = run0 frame::检测运⾏环境()
+    if 检测结果.是虚拟机 == false && 检测结果.支持裸机 == true
+        return 裸机模式
+    return 宿主模式

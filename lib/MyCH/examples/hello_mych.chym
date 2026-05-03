@@ -1,0 +1,53 @@
+ring1 module mych::examples::hello
+
+import mych
+
+pub fn main()
+    println!("========================================")
+    println!("  MyCH 操作系统示例")
+    println!("========================================")
+    println!("")
+
+    mych::service::vfs::演示虚拟文件系统()
+    println!("")
+    mych::service::process::演示进程管理()
+    println!("")
+    mych::service::serdes::演示序列化()
+    println!("")
+    mych::service::net::演示网络()
+    println!("")
+
+    println!("所有示例执行完成!")
+
+mod 虚拟文件系统
+    fn 演示虚拟文件系统()
+        println!("[VFS 演示] 虚拟文件系统示例")
+        var vfs = mych::service::vfs::虚拟文件系统.新建()
+        vfs.初始化()
+        println!("  - VFS 初始化完成")
+        println!("  - 文件描述符表已创建")
+
+mod 进程管理
+    fn 演示进程管理()
+        println!("[进程管理 演示] 进程管理示例")
+        let 进程 = mych::service::process::创建进程("test", 测试入口, 5)
+        println!("  - 创建进程: PID={}", 进程.pid)
+        println!("  - 进程状态: {}", 进程.状态)
+        println!("  - 进程优先级: {}", 进程.优先级)
+
+    fn 测试入口()
+        println!("  - 测试进程正在运行")
+
+mod 序列化
+    fn 演示序列化()
+        println!("[序列化 演示] SOA零拷贝序列化示例")
+        println!("  - Schema 注册完成")
+        println!("  - 序列化头部: 48字节")
+        println!("  - 支持零拷贝视图映射")
+
+mod 网络
+    fn 演示网络()
+        println!("[网络 演示] 网络协议栈示例")
+        println!("  - TCP 套接字创建")
+        println!("  - IP 包构建")
+        println!("  - TCP 段封装")

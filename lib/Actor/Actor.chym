@@ -1,0 +1,82 @@
+ring1 module Actor
+
+fn spawn(类型: type, 初始状态: *) -> actor
+    return actor {
+        .类型 = 类型,
+        .状态 = 初始状态,
+        .邮箱 = make(channel<消息>, 100),
+        .运行中 = true,
+        .监督策略 = 监督策略::重启
+    }
+
+fn send(actor: *actor, 消息: 消息)
+    actor.邮箱 <- 消息
+
+fn become(actor: *actor, 新类型: type, 新状态: *)
+    actor.类型 = 新类型
+    actor.状态 = 新状态
+
+struct actor
+    var 类型: type
+    var 状态: *
+    var 邮箱: channel<消息>
+    var 运行中: bool
+    var 监督策略: 监督策略
+    var 子actor列表: []actor
+
+struct 消息
+    var 类型: type
+    var 内容: *
+    var 发送者: *actor
+    var 时间戳: u64
+
+enum 监督策略
+    重启
+    停止
+    上报
+    忽略
+
+enum 消息类型
+    系统消息
+    用户消息
+    超时消息
+    错误消息
+
+fn 创建监督者(子actor列表: []actor) -> actor
+    return actor {
+        .类型 = type(监督者),
+        .状态 = 监督者状态 {
+            .子列表 = 子actor列表,
+            .重启计数 = 0
+        },
+        .邮箱 = make(channel<消息>, 50),
+        .运行中 = true,
+        .监督策略 = 监督策略::上报
+    }
+
+struct 监督者状态
+    var 子列表: []actor
+    var 重启计数: u32
+
+actor 计数器
+    var 计数: i32
+
+    on 消息::增加(值: i32)
+        self.计数 = self.计数 + 值
+
+    on 消息::获取计数() -> i32
+        return self.计数
+
+    on 消息::重置()
+        self.计数 = 0
+
+actor 事件处理器
+    var 事件队列: []事件
+
+    on 消息::添加事件(事件: 事件)
+        self.事件队列.添加(事件)
+
+    on 消息::处理事件() -> 事件
+        if self.事件队列.长度 > 0
+            return self.事件队列.移除(0)
+        return 事件::空

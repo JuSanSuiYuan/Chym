@@ -1,0 +1,26 @@
+ring1 module mych::service
+
+import mych::frame
+import mych::service::vfs
+import mych::service::net
+import mych::service::process
+import mych::service::serdes
+
+pub fn 初始化服务层()
+    vfs::初始化虚拟文件系统()
+    process::初始化进程管理()
+    serdes::初始化序列化服务()
+
+pub fn 获取系统信息() -> 系统信息
+    return 系统信息{
+        版本 = mych::获取版本(),
+        运行模式 = mych::获取运行模式(),
+        处理器数量 = frame::获取处理器数量(),
+        总内存 = frame::mm::获取总物理内存()
+    }
+
+pub struct 系统信息
+    版本: mych::MyCH版本
+    运行模式: mych::运行模式
+    处理器数量: u32
+    总内存: u64

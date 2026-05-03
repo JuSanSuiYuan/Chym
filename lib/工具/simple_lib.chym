@@ -1,0 +1,7 @@
+export fn add(a, b) {
+    return a + b;
+}
+
+export fn greet(name) {
+    print_str(name);
+}

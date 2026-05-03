@@ -1,0 +1,27 @@
+fn main() {
+    let arr = [10, 20, 30, 40, 50];
+    print_int(arr[0]);
+    puts("");
+    print_int(arr[2]);
+    puts("");
+    print_int(arr[4]);
+    puts("");
+
+    let i = 0;
+    let sum = 0;
+    while i < 5 {
+        sum = sum + arr[i];
+        i = i + 1;
+    }
+    print_int(sum);
+    puts("");
+
+    print_str("Hello Chym!");
+    puts("");
+
+    let doubles = [2, 4, 6, 8, 10];
+    print_int(doubles[0]);
+    puts("");
+    print_int(doubles[4]);
+    puts("");
+}

@@ -1,0 +1,39 @@
+ring1 module MyCH {
+    ring1 fn main() !void {
+        print_str("=== Ring Demo ===");
+        puts("");
+
+        let result = safe_add(10, 20)?;
+        print_int(result);
+        puts("");
+
+        run0 {
+            asm { nop }
+            asm { add eax, ebx }
+            asm { mov ecx, 42 }
+        }
+
+        print_str("ring0 done");
+        puts("");
+    }
+
+    ring1 fn safe_add(a, b) !i32 {
+        if a < 0 {
+            return err(-1);
+        }
+        return ok(a + b);
+    }
+}
+
+ring0 module 内核操作 {
+    ring0 fn 快速复制(src, dst, len) {
+        asm { nop }
+        asm { mov eax, src }
+        asm { add eax, 1 }
+    }
+
+    ring0 fn 内存屏障() {
+        asm { nop }
+        asm { xor eax, eax }
+    }
+}

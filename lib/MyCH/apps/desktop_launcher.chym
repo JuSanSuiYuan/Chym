@@ -1,0 +1,67 @@
+ring1 module mych::apps::desktop_launcher
+
+import mych::apps::chymterm
+import mych::apps::chymcode
+import mych::apps::chymsh
+
+pub fn 创建桌面快捷方式()
+    创建终端快捷方式()
+    创建IDE快捷方式()
+    创建Shell快捷方式()
+
+fn 创建终端快捷方式()
+    let 快捷方式 = 桌面快捷方式{
+        名称 = "chymTerm",
+        图标 = "terminal.png",
+        命令 = "chymterm",
+        描述 = "Terminal Emulator"
+    }
+    mych::service::vfs::写入文件("/home/user/Desktop/chymTerm.desktop", 快捷方式.序列化())
+
+fn 创建IDE快捷方式()
+    let 快捷方式 = 桌面快捷方式{
+        名称 = "chymCode",
+        图标 = "ide.png",
+        命令 = "chymcode",
+        描述 = "Integrated Development Environment"
+    }
+    mych::service::vfs::写入文件("/home/user/Desktop/chymCode.desktop", 快捷方式.序列化())
+
+fn 创建Shell快捷方式()
+    let 快捷方式 = 桌面快捷方式{
+        名称 = "chymSh",
+        图标 = "shell.png",
+        命令 = "chymsh",
+        描述 = "Chym Shell"
+    }
+    mych::service::vfs::写入文件("/home/user/Desktop/chymSh.desktop", 快捷方式.序列化())
+
+pub struct 桌面快捷方式
+    名称: str
+    图标: str
+    命令: str
+    描述: str
+
+    pub fn 序列化(self) -> str
+        return "[Desktop Entry]\nName={}\nIcon={}\nExec={}\nComment={}\nType=Application\n".format(
+            self.名称, self.图标, self.命令, self.描述
+        )
+
+pub fn 设置默认Shell()
+    mych::shell::设置默认Shell("/bin/chymSh")
+    mych::service::config::设置环境变量("SHELL", "/bin/chymSh")
+    mych::service::config::设置环境变量("TERM", "xterm-256color")
+
+pub fn 设置默认终端()
+    mych::service::config::设置环境变量("TERMINAL", "/bin/chymTerm")
+
+pub fn 设置默认IDE()
+    mych::service::config::设置环境变量("EDITOR", "/bin/chymCode")
+    mych::service::config::设置环境变量("VISUAL", "/bin/chymCode")
+
+pub fn 初始化桌面环境()
+    设置默认Shell()
+    设置默认终端()
+    设置默认IDE()
+    创建桌面快捷方式()
+    启动默认应用()

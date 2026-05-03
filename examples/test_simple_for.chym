@@ -1,0 +1,11 @@
+fn simple_for() {
+  let sum = 0;
+  for i = 0; i < 3; i + 1 {
+    sum = sum + i;
+  }
+  puts("done");
+}
+
+fn main() {
+  simple_for();
+}

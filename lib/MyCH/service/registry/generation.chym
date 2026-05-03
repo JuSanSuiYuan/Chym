@@ -1,0 +1,320 @@
+ring1 module mych::service::registry::generation
+
+import mych::frame
+import mych::service::registry::registry_main
+
+pub struct Generation
+    id: u64
+    created_at: u64
+    description: str
+    snapshot: Map(str, RegistryEntry)
+    is_active: bool
+    config_snapshot: ConfigSnapshot
+
+pub struct ConfigSnapshot
+    entries: []SnapshotEntry
+    timestamp: u64
+    checksum: u64
+
+pub struct SnapshotEntry
+    path: str
+    value: []u8
+    schema_id: u64
+
+pub struct GenerationInfo
+    id: u64
+    time: u64
+    description: str
+    active: bool
+
+pub struct TargetState
+    services: []ServiceConfig
+    apps: []AppConfig
+    kernel_params: []KernelParam
+
+pub struct ServiceConfig
+    name: str
+    enabled: bool
+    config: Map(str, str)
+
+pub struct AppConfig
+    id: str
+    version: str
+    config: Map(str, str)
+
+pub struct KernelParam
+    key: str
+    value: str
+
+pub struct Change
+    path: str
+    old_value: []u8
+    new_value: []u8
+    operation: ChangeOperation
+
+pub enum ChangeOperation
+    Add
+    Modify
+    Remove
+
+pub struct GenerationManager
+    generations: []Generation
+    current_generation_id: u64
+    next_generation_id: u64
+    max_generations: u32
+
+var global_manager: GenerationManager
+
+pub fn create_manager() -> GenerationManager
+    return GenerationManager{
+        generations = []Generation{},
+        current_generation_id = 0,
+        next_generation_id = 1,
+        max_generations = 100
+    }
+
+pub fn init_generation_manager()
+    global_manager = create_manager()
+    create_initial_generation()
+
+fn create_initial_generation()
+    let snapshot = capture_snapshot()
+    let gen = Generation{
+        id = 0,
+        created_at = frame::get_timestamp(),
+        description = "Initial generation",
+        snapshot = snapshot,
+        is_active = true,
+        config_snapshot = snapshot_to_config(snapshot)
+    }
+    global_manager.generations.push(gen)
+    global_manager.current_generation_id = 0
+
+pub fn create_generation(desc: str) -> !u64
+    if global_manager.generations.length >= global_manager.max_generations
+        cleanup_oldest_generation()
+    let snapshot = capture_snapshot()
+    let new_gen = Generation{
+        id = global_manager.next_generation_id,
+        created_at = frame::get_timestamp(),
+        description = desc,
+        snapshot = snapshot,
+        is_active = false,
+        config_snapshot = snapshot_to_config(snapshot)
+    }
+    global_manager.generations.push(new_gen)
+    global_manager.next_generation_id += 1
+    return new_gen.id
+
+pub fn rollback_to_generation(id: u64) -> !void
+    let target = find_generation(id).or_return?
+    if target.is_active
+        return
+    for gen in global_manager.generations
+        gen.is_active = false
+    target.is_active = true
+    global_manager.current_generation_id = id
+    restore_snapshot(target.snapshot)
+
+pub fn list_generations() -> []GenerationInfo
+    var result: []GenerationInfo
+    for gen in global_manager.generations
+        result.push(GenerationInfo{
+            id = gen.id,
+            time = gen.created_at,
+            description = gen.description,
+            active = gen.is_active
+        })
+    return result
+
+pub fn get_current_generation_id() -> u64
+    return global_manager.current_generation_id
+
+pub fn get_generation(id: u64) -> !Generation
+    return find_generation(id).or_return?
+
+pub fn delete_generation(id: u64) -> !void
+    if id == global_manager.current_generation_id
+        return 错误("不能删除当前活跃世代")
+    for i in 0..global_manager.generations.length
+        if global_manager.generations[i].id == id
+            global_manager.generations.remove(i)
+            return
+
+pub fn cleanup_old_generations(retain_count: u32) -> !void
+    if global_manager.generations.length <= retain_count
+        return
+    var sorted = global_manager.generations.copy()
+    sort_by_time(&sorted)
+    let to_delete = sorted.length - retain_count
+    for i in 0..to_delete
+        if sorted[i].id != global_manager.current_generation_id
+            delete_generation(sorted[i].id)
+
+pub fn apply_target_state(target: TargetState) -> !u64
+    let diff = compute_diff(get_current_config(), target)
+    let tx = registry_main::begin_transaction("切换到目标状态")
+    for change in diff
+        match change.operation
+            ChangeOperation::Add => registry_main::write(change.path, change.new_value, 0)
+            ChangeOperation::Modify => registry_main::write(change.path, change.new_value, 0)
+            ChangeOperation::Remove => registry_main::remove(change.path)
+    registry_main::commit_transaction(&tx)
+    let gen_id = create_generation("应用目标状态").or_return?
+    return gen_id
+
+pub fn compute_diff(current: ConfigSnapshot, target: TargetState) -> []Change
+    var changes: []Change
+    for service in target.services
+        for key in service.config.keys()
+            let path = "/services/{service.name}/{key}"
+            let old_value = find_in_snapshot(current, path)
+            let new_value = string_to_bytes(service.config[key])
+            if old_value.length == 0
+                changes.push(Change{path = path, old_value = [], new_value = new_value, operation = ChangeOperation::Add})
+            else if old_value != new_value
+                changes.push(Change{path = path, old_value = old_value, new_value = new_value, operation = ChangeOperation::Modify})
+    for app in target.apps
+        for key in app.config.keys()
+            let path = "/apps/{app.id}/{key}"
+            let old_value = find_in_snapshot(current, path)
+            let new_value = string_to_bytes(app.config[key])
+            if old_value.length == 0
+                changes.push(Change{path = path, old_value = [], new_value = new_value, operation = ChangeOperation::Add})
+            else if old_value != new_value
+                changes.push(Change{path = path, old_value = old_value, new_value = new_value, operation = ChangeOperation::Modify})
+    return changes
+
+pub fn create_generation_with_state(desc: str, state: TargetState) -> !u64
+    let tx = registry_main::begin_transaction("创建新世代: {desc}")
+    for service in state.services
+        for key in service.config.keys()
+            let path = "/services/{service.name}/{key}"
+            let value = string_to_bytes(service.config[key])
+            registry_main::write(path, value, 0)
+    for app in state.apps
+        for key in app.config.keys()
+            let path = "/apps/{app.id}/{key}"
+            let value = string_to_bytes(app.config[key])
+            registry_main::write(path, value, 0)
+    for param in state.kernel_params
+        let path = "/kernel/{param.key}"
+        let value = string_to_bytes(param.value)
+        registry_main::write(path, value, 0)
+    registry_main::commit_transaction(&tx)
+    return create_generation(desc)
+
+pub fn export_generation(id: u64) -> ![]u8
+    let gen = find_generation(id).or_return?
+    return serialize_snapshot(gen.snapshot)
+
+pub fn import_generation(data: []u8, desc: str) -> !u64
+    let snapshot = deserialize_snapshot(data).or_return?
+    let new_gen = Generation{
+        id = global_manager.next_generation_id,
+        created_at = frame::get_timestamp(),
+        description = desc,
+        snapshot = snapshot,
+        is_active = false,
+        config_snapshot = snapshot_to_config(snapshot)
+    }
+    global_manager.generations.push(new_gen)
+    global_manager.next_generation_id += 1
+    return new_gen.id
+
+pub fn compare_generations(id1: u64, id2: u64) -> ![]Change
+    let gen1 = find_generation(id1).or_return?
+    let gen2 = find_generation(id2).or_return?
+    return compare_snapshots(gen1.snapshot, gen2.snapshot)
+
+pub fn get_generation_diff(id: u64) -> ![]Change
+    let current = find_generation(global_manager.current_generation_id).or_return?
+    let target = find_generation(id).or_return?
+    return compare_snapshots(current.snapshot, target.snapshot)
+
+fn find_generation(id: u64) -> !Generation
+    for gen in global_manager.generations
+        if gen.id == id
+            return gen
+    return 错误("世代不存在: {id}")
+
+fn capture_snapshot() -> Map(str, RegistryEntry)
+    return registry_main::create_snapshot()
+
+fn restore_snapshot(snapshot: Map(str, RegistryEntry))
+    registry_main::restore_snapshot(snapshot)
+
+fn snapshot_to_config(snapshot: Map(str, RegistryEntry)) -> ConfigSnapshot
+    var entries: []SnapshotEntry
+    for key in snapshot.keys()
+        let entry = snapshot[key]
+        entries.push(SnapshotEntry{
+            path = key,
+            value = entry.value,
+            schema_id = entry.schema_id
+        })
+    return ConfigSnapshot{
+        entries = entries,
+        timestamp = frame::get_timestamp(),
+        checksum = compute_checksum(entries)
+    }
+
+fn get_current_config() -> ConfigSnapshot
+    let snapshot = capture_snapshot()
+    return snapshot_to_config(snapshot)
+
+fn find_in_snapshot(snapshot: ConfigSnapshot, path: str) -> []u8
+    for entry in snapshot.entries
+        if entry.path == path
+            return entry.value
+    return []
+
+fn compare_snapshots(old: Map(str, RegistryEntry), new: Map(str, RegistryEntry)) -> []Change
+    var changes: []Change
+    for key in new.keys()
+        if not old.contains(key)
+            changes.push(Change{path = key, old_value = [], new_value = new[key].value, operation = ChangeOperation::Add})
+        else if old[key].value != new[key].value
+            changes.push(Change{path = key, old_value = old[key].value, new_value = new[key].value, operation = ChangeOperation::Modify})
+    for key in old.keys()
+        if not new.contains(key)
+            changes.push(Change{path = key, old_value = old[key].value, new_value = [], operation = ChangeOperation::Remove})
+    return changes
+
+fn cleanup_oldest_generation()
+    var oldest_idx = 0
+    var oldest_time = u64.MAX
+    for i in 0..global_manager.generations.length
+        if global_manager.generations[i].id != global_manager.current_generation_id
+            if global_manager.generations[i].created_at < oldest_time
+                oldest_time = global_manager.generations[i].created_at
+                oldest_idx = i
+    global_manager.generations.remove(oldest_idx)
+
+fn sort_by_time(generations: *[]Generation)
+    let n = generations.length
+    for i in 0..n
+        for j in i+1..n
+            if generations[i].created_at > generations[j].created_at
+                let temp = generations[i]
+                generations[i] = generations[j]
+                generations[j] = temp
+
+fn compute_checksum(entries: []SnapshotEntry) -> u64
+    var sum: u64 = 0
+    for entry in entries
+        for byte in entry.value
+            sum = sum * 31 + byte as u64
+    return sum
+
+fn serialize_snapshot(snapshot: Map(str, RegistryEntry)) -> []u8
+    return []u8{}
+
+fn deserialize_snapshot(data: []u8) -> !Map(str, RegistryEntry)
+    return Map(str, RegistryEntry){}
+
+fn string_to_bytes(s: str) -> []u8
+    return s.as_bytes()
+
+fn bytes_to_string(data: []u8) -> str
+    return str::from_bytes(data)

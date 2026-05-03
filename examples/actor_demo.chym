@@ -1,0 +1,57 @@
+ring1 module Actor演示
+
+import Actor
+
+actor 银行账户
+    var 余额: i64
+    var 历史: []交易
+
+    on 消息::存钱(金额: i64)
+        self.余额 = self.余额 + 金额
+        self.历史.添加(交易 { 类型=交易类型::存款, 金额=金额 })
+
+    on 消息::取钱(金额: i64) -> !bool
+        if self.余额 >= 金额
+            self.余额 = self.余额 - 金额
+            self.历史.添加(交易 { 类型=交易类型::取款, 金额=金额 })
+            return ok(true)
+        return err(错误::余额不足)
+
+    on 消息::查询余额() -> i64
+        return self.余额
+
+    on 消息::打印历史()
+        for 交易 in self.历史
+            println!("{}: {}", 交易.类型, 交易.金额)
+
+struct 交易
+    var 类型: 交易类型
+    var 金额: i64
+    var 时间戳: u64
+
+enum 交易类型
+    存款
+    取款
+    转账
+
+fn main() !void
+    let 账户 = Actor::spawn(银行账户, 银行账户状态 { 余额=1000, 历史=[]{} })
+
+    账户 <- 消息::存钱(500)
+    账户 <- 消息::存钱(300)
+
+    let 结果 = 账户 <- 消息::取钱(200)
+    if 结果 == ok(true)
+        println!("取款成功")
+    else
+        println!("取款失败")
+
+    let 余额 = 账户 <- 消息::查询余额()
+    println!("当前余额: {}", 余额)
+
+    账户 <- 消息::打印历史()
+
+    return
+
+enum 错误
+    余额不足

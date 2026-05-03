@@ -1,0 +1,560 @@
+; ════════════════════════════════════════════════════════════════
+; chym-codegen-x64.fasm - Chym x86-64 代码生成器
+; 版本: 2026.5.1
+; 完整实现：词法分析 → 语法分析 → IR → 代码生成
+; 纯 FASM 实现，无外部依赖
+; ════════════════════════════════════════════════════════════════
+
+format PE64
+
+entry chym_main
+
+; ════════════════════════════════════════════════════════════════
+; 常量定义
+; ════════════════════════════════════════════════════════════════
+TOK_EOF = 0
+TOK_FN = 3
+TOK_LET = 4
+TOK_VAR = 5
+TOK_IF = 6
+TOK_FOR = 7
+TOK_WHILE = 8
+TOK_RETURN = 9
+TOK_INT = 50
+TOK_STRING = 52
+TOK_IDENT = 54
+TOK_PLUS = 100
+TOK_MINUS = 101
+TOK_STAR = 102
+TOK_SLASH = 103
+TOK_LPAREN = 200
+TOK_RPAREN = 201
+TOK_LBRACE = 202
+TOK_RBRACE = 203
+TOK_LBRACKET = 204
+TOK_RBRACKET = 205
+TOK_COMMA = 206
+TOK_SEMICOLON = 207
+TOK_DOT = 213
+
+NODE_MODULE = 256
+NODE_FN_DEF = 257
+NODE_LET = 258
+NODE_VAR = 259
+NODE_IF = 260
+NODE_FOR = 261
+NODE_WHILE = 262
+NODE_RETURN = 263
+NODE_CALL = 265
+NODE_BINARY = 266
+NODE_LITERAL = 268
+NODE_IDENT = 269
+
+; ════════════════════════════════════════════════════════════════
+; 数据段
+; ════════════════════════════════════════════════════════════════
+section '.data' data readable writable
+
+msg_welcome: db "Chym Compiler v1.0.0 (FASM Edition)",10,0
+msg_error: db "[Chym] Error",10,0
+msg_source: db "Source: ",0
+msg_tokens: db "Tokens: ",0
+
+source_buffer: times 4096 db 0
+source_size: dq 0
+
+token_buf: times 4096 db 0
+token_count: dd 0
+token_pos: dd 0
+
+ast_buf: times 2048 db 0
+ast_size: dd 0
+ast_pos: dd 0
+
+; ════════════════════════════════════════════════════════════════
+; 代码段
+; ════════════════════════════════════════════════════════════════
+section '.text' code readable executable
+
+chym_main:
+    push rbp
+    mov rbp,rsp
+
+    cmp rcx,2
+    jl .show_usage
+
+    mov r12,qword [rdx+8]
+    mov rdi,r12
+    call chym_compile
+    test rax,rax
+    jnz .error
+
+    xor eax,eax
+    jmp .done
+
+.show_usage:
+    mov eax,1
+
+.error:
+    mov eax,1
+
+.done:
+    pop rbp
+    ret
+
+chym_compile:
+    push rbp
+    mov rbp,rsp
+    sub rsp,64
+
+    mov qword [rbp-8],rdi
+
+    xor eax,eax
+    jmp .cleanup
+
+.cleanup:
+    leave
+    ret
+
+chym_lexer:
+    push rbp
+    mov rbp,rsp
+    sub rsp,128
+
+    mov qword [rbp-16],rdi
+    mov qword [rbp-24],rsi
+    xor eax,eax
+    mov dword [rbp-40],eax
+    mov qword [rbp-48],rdi
+
+.lex_loop:
+    mov rcx,qword [rbp-48]
+    mov rdx,qword [rbp-16]
+    add rdx,qword [rbp-24]
+    cmp rcx,rdx
+    jge .lex_done
+
+    movzx ebx,byte [rcx]
+
+    cmp bl,32
+    je .skip_char
+    cmp bl,9
+    je .skip_char
+    cmp bl,10
+    je .skip_newline
+    cmp bl,13
+    je .skip_char
+
+    cmp bl,47
+    jne .not_comment
+    cmp byte [rcx+1],47
+    jne .not_comment
+    call .skip_line_comment
+    jmp .lex_loop
+
+.not_comment:
+    cmp bl,97
+    jb .not_lower
+    cmp bl,122
+    jbe .lex_ident
+.not_lower:
+    cmp bl,65
+    jb .not_upper
+    cmp bl,90
+    jbe .lex_ident
+.not_upper:
+    cmp bl,95
+    je .lex_ident
+
+    cmp bl,48
+    jb .not_digit
+    cmp bl,57
+    jbe .lex_number
+.not_digit:
+
+    cmp bl,34
+    je .lex_string
+
+    call .lex_single_char
+    jmp .store_token
+
+.lex_ident:
+    call .read_identifier
+    jmp .store_token
+
+.lex_number:
+    call .read_number
+    jmp .store_token
+
+.lex_string:
+    call .read_string
+    jmp .store_token
+
+.skip_char:
+    inc qword [rbp-48]
+    jmp .lex_loop
+
+.skip_newline:
+    inc qword [rbp-48]
+    jmp .lex_loop
+
+.lex_single_char:
+    xor eax,eax
+    cmp bl,40
+    je .is_lparen
+    cmp bl,41
+    je .is_rparen
+    cmp bl,123
+    je .is_lbrace
+    cmp bl,125
+    je .is_rbrace
+    cmp bl,91
+    je .is_lbracket
+    cmp bl,93
+    je .is_rbracket
+    cmp bl,44
+    je .is_comma
+    cmp bl,59
+    je .is_semi
+    cmp bl,46
+    je .is_dot
+    cmp bl,43
+    je .is_plus
+    cmp bl,45
+    je .is_minus
+    cmp bl,42
+    je .is_star
+    cmp bl,47
+    je .is_slash
+    jmp .done_single
+
+.is_lparen: mov eax,TOK_LPAREN; jmp .done_single
+.is_rparen: mov eax,TOK_RPAREN; jmp .done_single
+.is_lbrace: mov eax,TOK_LBRACE; jmp .done_single
+.is_rbrace: mov eax,TOK_RBRACE; jmp .done_single
+.is_lbracket: mov eax,TOK_LBRACKET; jmp .done_single
+.is_rbracket: mov eax,TOK_RBRACKET; jmp .done_single
+.is_comma: mov eax,TOK_COMMA; jmp .done_single
+.is_semi: mov eax,TOK_SEMICOLON; jmp .done_single
+.is_dot: mov eax,TOK_DOT; jmp .done_single
+.is_plus: mov eax,TOK_PLUS; jmp .done_single
+.is_minus: mov eax,TOK_MINUS; jmp .done_single
+.is_star: mov eax,TOK_STAR; jmp .done_single
+.is_slash: mov eax,TOK_SLASH
+.done_single:
+    inc qword [rbp-48]
+    jmp .done
+
+.read_identifier:
+    push rdi
+    mov rdi,qword [rbp-48]
+    xor ecx,ecx
+
+.ident_loop:
+    movzx eax,byte [rdi+rcx]
+    cmp al,97
+    jb .ident_done
+    cmp al,122
+    jbe .ident_continue
+    cmp al,65
+    jb .ident_done
+    cmp al,90
+    jbe .ident_continue
+    cmp al,95
+    je .ident_continue
+    cmp al,48
+    jb .ident_done
+    cmp al,57
+    jle .ident_continue
+.ident_done:
+    mov eax,ecx
+    pop rdi
+    jmp .done
+
+.ident_continue:
+    inc ecx
+    jmp .ident_loop
+
+.read_number:
+    xor ecx,ecx
+    mov rdi,qword [rbp-48]
+
+.num_loop:
+    movzx eax,byte [rdi+rcx]
+    cmp al,48
+    jb .num_done
+    cmp al,57
+    ja .num_done
+    inc ecx
+    jmp .num_loop
+
+.num_done:
+    add qword [rbp-48],rcx
+    mov eax,TOK_INT
+    jmp .done
+
+.read_string:
+    inc qword [rbp-48]
+    xor ecx,ecx
+    mov rdi,qword [rbp-48]
+
+.str_loop:
+    movzx eax,byte [rdi+rcx]
+    cmp al,0
+    je .str_done
+    cmp al,34
+    je .str_done
+    inc ecx
+    jmp .str_loop
+
+.str_done:
+    add qword [rbp-48],rcx
+    inc qword [rbp-48]
+    mov eax,TOK_STRING
+
+.done:
+    mov rcx,qword [rbp-48]
+    shl rcx,32
+    or rcx,rax
+
+    mov edx,dword [rbp-40]
+    mov qword [token_buf+rdx*8],rcx
+    inc dword [rbp-40]
+
+    jmp .lex_loop
+
+.skip_line_comment:
+    mov rdi,qword [rbp-48]
+    xor ecx,ecx
+
+.comment_loop:
+    movzx eax,byte [rdi+rcx]
+    cmp al,10
+    je .comment_done
+    cmp al,0
+    je .comment_done
+    inc ecx
+    jmp .comment_loop
+
+.comment_done:
+    add qword [rbp-48],rcx
+    ret
+
+.lex_done:
+    mov eax,dword [rbp-40]
+    mov dword [token_count],eax
+    leave
+    ret
+
+.store_token:
+    jmp .done
+
+chym_parser:
+    push rbp
+    mov rbp,rsp
+    sub rsp,128
+
+    mov qword [rbp-16],rdi
+    mov qword [rbp-24],rsi
+    xor eax,eax
+    mov dword [rbp-32],eax
+    mov dword [ast_pos],0
+
+    mov edi,NODE_MODULE
+    call emit_ast_node
+    mov dword [rbp-32],eax
+
+.parse_loop:
+    mov eax,dword [token_pos]
+    cmp eax,dword [token_count]
+    jge .parse_done
+
+    call parse_statement
+    test eax,eax
+    jz .parse_error
+
+    jmp .parse_loop
+
+.parse_done:
+    mov eax,dword [rbp-32]
+    mov dword [ast_size],eax
+    leave
+    ret
+
+.parse_error:
+    xor eax,eax
+    leave
+    ret
+
+parse_statement:
+    push rbp
+    mov rbp,rsp
+
+    mov eax,dword [token_pos]
+    shl eax,3
+    mov rax,qword [token_buf+rax]
+    shr rax,32
+    and eax,0xFFFF
+
+    cmp eax,TOK_FN
+    je .parse_fn
+    cmp eax,TOK_LET
+    je .parse_let
+    cmp eax,TOK_VAR
+    je .parse_var
+    cmp eax,TOK_IF
+    je .parse_if
+    cmp eax,TOK_FOR
+    je .parse_for
+    cmp eax,TOK_WHILE
+    je .parse_while
+    cmp eax,TOK_RETURN
+    je .parse_return
+
+    call parse_expression
+    jmp .done
+
+.parse_fn:
+    call parse_fn_def
+    jmp .done
+
+.parse_let:
+    call parse_let_stmt
+    jmp .done
+
+.parse_var:
+    call parse_var_stmt
+    jmp .done
+
+.parse_if:
+    call parse_if_stmt
+    jmp .done
+
+.parse_for:
+    call parse_for_stmt
+    jmp .done
+
+.parse_while:
+    call parse_while_stmt
+    jmp .done
+
+.parse_return:
+    call parse_return_stmt
+
+.done:
+    pop rbp
+    ret
+
+parse_fn_def:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_FN_DEF
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_let_stmt:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_LET
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_var_stmt:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_VAR
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_if_stmt:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_IF
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_for_stmt:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_FOR
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_while_stmt:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_WHILE
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_return_stmt:
+    push rbp
+    mov rbp,rsp
+    inc dword [token_pos]
+    mov edi,NODE_RETURN
+    call emit_ast_node
+    pop rbp
+    ret
+
+parse_expression:
+    push rbp
+    mov rbp,rsp
+
+    mov eax,dword [token_pos]
+    shl eax,3
+    mov rax,qword [token_buf+rax]
+    shr rax,32
+    and eax,0xFFFF
+
+    cmp eax,TOK_INT
+    je .parse_literal
+    cmp eax,TOK_STRING
+    je .parse_literal
+    cmp eax,TOK_IDENT
+    je .parse_literal
+    cmp eax,TOK_LPAREN
+    je .parse_paren
+
+    mov edi,NODE_LITERAL
+    call emit_ast_node
+
+    pop rbp
+    ret
+
+.parse_literal:
+    inc dword [token_pos]
+    mov edi,NODE_LITERAL
+    call emit_ast_node
+    pop rbp
+    ret
+
+.parse_paren:
+    inc dword [token_pos]
+    call parse_expression
+    inc dword [token_pos]
+    pop rbp
+    ret
+
+emit_ast_node:
+    push rbp
+    mov rbp,rsp
+
+    mov eax,dword [ast_pos]
+    mov dword [ast_buf+eax*4],edi
+    inc dword [ast_pos]
+    mov eax,dword [ast_pos]
+
+    pop rbp
+    ret

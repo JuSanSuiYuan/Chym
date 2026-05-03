@@ -1,0 +1,105 @@
+ring0 module mych::frame
+
+pub fn 跳转到ring1入口()
+    run0 asm
+        mov rax, ring1_entry
+        push 0x08
+        push rax
+        pushfq
+        push 0x10
+        mov rax, ring1_stack_top
+        push rax
+        iretq
+
+pub fn 初始化物理内存管理(引导信息: *引导信息)
+    run0 asm
+        mov rdi, [引导信息]
+        call parse_multiboot_mmap
+        call init_physical_allocator
+
+fn parse_multiboot_mmap(信息: *引导信息)
+    run0 asm
+        ret
+
+fn init_physical_allocator()
+    run0 asm
+        mov rax, 0x100000
+        mov qword [物理内存总量], rax
+        ret
+
+var 物理内存总量: u64
+var 运行时模式指针: u64
+var GDT描述符: [u8; 10]
+var IDT描述符: [u8; 10]
+var IDT基址: u64
+var ring1_stack_top: u64
+
+pub fn 枚举PCI设备(类: u32) -> []PCI设备
+    var 设备列表: []PCI设备 = []
+    var 总线 = 0
+    var 设备 = 0
+    var 功能 = 0
+    while 总线 < 256
+        while 设备 < 32
+            while 功能 < 8
+                let 设备信息 = 读取PCI配置(总线, 设备, 功能)
+                if 设备信息.供应商ID != 0xFFFF
+                    if 类 == 0 || 设备信息.类代码 == 类
+                        设备列表.追加(设备信息)
+                功能 += 1
+            功能 = 0
+            设备 += 1
+        设备 = 0
+        总线 += 1
+    return 设备列表
+
+pub struct PCI设备
+    供应商ID: u16
+    设备ID: u16
+    类代码: u32
+    总线: u8
+    设备号: u8
+    功能号: u8
+
+fn 读取PCI配置(总线: u8, 设备: u8, 功能: u8) -> PCI设备
+    run0 asm
+        movzx rax, byte [总线]
+        shl rax, 16
+        movzx rbx, byte [设备]
+        or rax, rbx
+        shl rax, 8
+        movzx rbx, byte [功能]
+        or rax, rbx
+        shl rax, 24
+        or rax, 0x80000000
+        mov dx, 0xCF8
+        out dx, eax
+        mov dx, 0xCFC
+        in eax, dx
+        ret
+
+pub fn 发送网络帧(网卡的: *PCI设备, 数据: []u8) -> !void
+    run0 asm
+        ret
+
+pub fn 接收网络帧(网卡的: *PCI设备) -> !网络帧
+    return 网络帧{}
+
+pub struct 网络帧
+    协议: u8
+    数据: []u8
+
+pub fn 获取默认网络接口() -> !*PCI设备
+    let 网卡列表 = 枚举PCI设备(类 = 0x0200)
+    if 网卡列表.长度 == 0
+        return 错误("未找到网络接口")
+    return &网卡列表[0]
+
+pub fn 获取处理器数量() -> u32
+    run0 asm
+        mov eax, 1
+        cpuid
+        shr ebx, 16
+        and ebx, 0xFF
+        movzx eax, bx
+        ret

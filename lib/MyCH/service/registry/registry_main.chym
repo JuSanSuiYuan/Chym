@@ -1,0 +1,247 @@
+ring1 module mych::registry
+
+import mych::frame
+import mych::service::serdes
+import mych::service::registry::schema
+import mych::service::registry::generation
+import mych::service::registry::transaction
+import mych::service::registry::secrets
+
+pub enum Ring
+    ring0
+    ring1
+    ring2
+
+pub enum AccessLevel
+    ring0_only
+    ring1_plus
+    ring2_plus
+    public
+
+pub struct RegistryEntry
+    path: str
+    value: []u8
+    schema_id: u64
+    access: AccessLevel
+    metadata: EntryMetadata
+
+pub struct EntryMetadata
+    created_at: u64
+    modified_at: u64
+    version: u32
+    owner: str
+
+pub struct Registry
+    namespace: Map(str, RegistryEntry)
+    watchers: Map(str, []Watcher)
+    current_ring: Ring
+    generations: generation::GenerationManager
+    active_transaction: *transaction::Transaction
+
+pub struct Watcher
+    id: u64
+    path: str
+    callback: fn(str, []u8)
+    enabled: bool
+
+var global_registry: Registry
+var watcher_id_counter: u64 = 1
+
+pub fn init_registry()
+    global_registry = Registry{
+        namespace = Map(str, RegistryEntry){},
+        watchers = Map(str, []Watcher){},
+        current_ring = Ring::ring1,
+        generations = generation::create_manager(),
+        active_transaction = 0
+    }
+    register_builtin_schemas()
+
+fn register_builtin_schemas()
+    schema::register_type(0x01, schema::StringSchema{})
+    schema::register_type(0x02, schema::IntSchema{})
+    schema::register_type(0x03, schema::BoolSchema{})
+    schema::register_type(0x04, schema::EnumSchema{})
+    schema::register_type(0x05, schema::BytesSchema{})
+
+pub fn set_ring(ring: Ring)
+    global_registry.current_ring = ring
+
+pub fn get_ring() -> Ring
+    return global_registry.current_ring
+
+pub fn check_permission(path: str, required: AccessLevel) -> bool
+    let current = global_registry.current_ring
+    match required
+        AccessLevel::ring0_only => return current == Ring::ring0
+        AccessLevel::ring1_plus => return current == Ring::ring0 or current == Ring::ring1
+        AccessLevel::ring2_plus => return true
+        AccessLevel::public => return true
+
+pub fn read(path: str) -> ![]u8
+    if not global_registry.namespace.contains(path)
+        return 错误("路径不存在: {path}")
+    let entry = global_registry.namespace[path]
+    if not check_permission(path, entry.access)
+        return 错误("权限不足")
+    return entry.value
+
+pub fn read_as[T: schema::Schema](path: str) -> !T
+    let bytes = read(path).or_return?
+    return schema::deserialize[T](bytes).or_return?
+
+pub fn try_read(path: str) -> []u8
+    match read(path)
+        Ok(v) => return v
+        Err(_) => return []
+
+pub fn write(path: str, value: []u8, schema_id: u64) -> !void
+    let now = frame::get_timestamp()
+    if global_registry.namespace.contains(path)
+        let old = global_registry.namespace[path]
+        if not check_permission(path, old.access)
+            return 错误("权限不足")
+        let updated = RegistryEntry{
+            path = path,
+            value = value,
+            schema_id = schema_id,
+            access = old.access,
+            metadata = EntryMetadata{
+                created_at = old.metadata.created_at,
+                modified_at = now,
+                version = old.metadata.version + 1,
+                owner = old.metadata.owner
+            }
+        }
+        global_registry.namespace[path] = updated
+    else
+        let entry = RegistryEntry{
+            path = path,
+            value = value,
+            schema_id = schema_id,
+            access = AccessLevel::ring1_plus,
+            metadata = EntryMetadata{
+                created_at = now,
+                modified_at = now,
+                version = 1,
+                owner = "system"
+            }
+        }
+        global_registry.namespace[path] = entry
+    notify_watchers(path, value)
+
+pub fn write_with_access(path: str, value: []u8, schema_id: u64, access: AccessLevel) -> !void
+    if not check_permission(path, access)
+        return 错误("权限不足")
+    write(path, value, schema_id)
+
+pub fn remove(path: str) -> !void
+    if not global_registry.namespace.contains(path)
+        return 错误("路径不存在")
+    let entry = global_registry.namespace[path]
+    if not check_permission(path, entry.access)
+        return 错误("权限不足")
+    global_registry.namespace.remove(path)
+    notify_watchers(path, [])
+
+pub fn exists(path: str) -> bool
+    return global_registry.namespace.contains(path)
+
+pub fn list_paths(prefix: str) -> []str
+    var result: []str
+    for key in global_registry.namespace.keys()
+        if key.startswith(prefix)
+            result.push(key)
+    return result
+
+pub fn compare_and_swap(path: str, old_value: []u8, new_value: []u8) -> bool
+    if not global_registry.namespace.contains(path)
+        return false
+    let entry = global_registry.namespace[path]
+    if entry.value != old_value
+        return false
+    let now = frame::get_timestamp()
+    let updated = RegistryEntry{
+        path = path,
+        value = new_value,
+        schema_id = entry.schema_id,
+        access = entry.access,
+        metadata = EntryMetadata{
+            created_at = entry.metadata.created_at,
+            modified_at = now,
+            version = entry.metadata.version + 1,
+            owner = entry.metadata.owner
+        }
+    }
+    global_registry.namespace[path] = updated
+    notify_watchers(path, new_value)
+    return true
+
+pub fn watch(path: str, callback: fn(str, []u8)) -> u64
+    let id = watcher_id_counter
+    watcher_id_counter += 1
+    let watcher = Watcher{
+        id = id,
+        path = path,
+        callback = callback,
+        enabled = true
+    }
+    if not global_registry.watchers.contains(path)
+        global_registry.watchers[path] = []Watcher{}
+    global_registry.watchers[path].push(watcher)
+    return id
+
+pub fn unwatch(watcher_id: u64) -> void
+    for paths in global_registry.watchers.keys()
+        let watchers = global_registry.watchers[paths]
+        for i in 0..watchers.length
+            if watchers[i].id == watcher_id
+                watchers[i].enabled = false
+                return
+
+fn notify_watchers(path: str, value: []u8)
+    if not global_registry.watchers.contains(path)
+        return
+    for watcher in global_registry.watchers[path]
+        if watcher.enabled
+            watcher.callback(path, value)
+
+pub fn begin_transaction(desc: str) -> transaction::Transaction
+    let tx = transaction::begin(desc, global_registry.namespace)
+    global_registry.active_transaction = &tx
+    return tx
+
+pub fn commit_transaction(tx: *transaction::Transaction) -> !void
+    if global_registry.active_transaction != tx
+        return 错误("事务不匹配")
+    transaction::commit(tx).or_return?
+    global_registry.active_transaction = 0
+
+pub fn rollback_transaction(tx: *transaction::Transaction) -> void
+    transaction::rollback(tx)
+    global_registry.active_transaction = 0
+
+pub fn create_snapshot() -> Map(str, RegistryEntry)
+    return global_registry.namespace.copy()
+
+pub fn restore_snapshot(snapshot: Map(str, RegistryEntry))
+    global_registry.namespace = snapshot
+
+pub fn map_as_soa[T: serdes::SOA](path: str) -> !serdes::soa_viewT
+    let bytes = read(path).or_return?
+    return serdes::map_as_soa[T](bytes)
+
+pub fn write_soa[T: serdes::SOA](path: str, data: soa T) -> !void
+    let bytes = serdes::soa_to_bytes(data)
+    write(path, bytes, schema::get_schema_id[T]())
+
+pub fn get_entry_metadata(path: str) -> !EntryMetadata
+    if not global_registry.namespace.contains(path)
+        return 错误("路径不存在")
+    return global_registry.namespace[path].metadata
+
+pub fn get_all_metadata() -> []EntryMetadata
+    var result: []EntryMetadata
+    for entry in global_registry.namespace.values()
+        result.push(entry.metadata)
+    return result

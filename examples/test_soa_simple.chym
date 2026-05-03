@@ -1,0 +1,14 @@
+soa Entity {
+    hp: i32
+}
+
+fn main() {
+    var e = Entity {};
+    e.hp = [100, 200, 300];
+    puts("hp base addr test:");
+    print_int(e.hp);
+    puts("");
+    puts("hp[0]:");
+    print_int(e.hp[0]);
+    puts("");
+}

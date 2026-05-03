@@ -1,0 +1,56 @@
+; chym-driver.fasm
+; Chym 编译器驱动 - 主入口点 (FASM)
+; 2026.5.1
+; 架构: 前端 WASM + 后端 FASM
+; 功能: 编译器主驱动，负责加载 WASM 前端并调用 FASM 后端
+
+format PE64
+
+entry chym_driver_entry
+
+; ════════════════════════════════════════════════════════════════
+; 常量定义
+; ════════════════════════════════════════════════════════════════
+VERSION_MAJOR = 1
+VERSION_MINOR = 0
+
+section '.data' data readable writable
+
+chym_version_str: db "Chym Compiler v1.0.0 (FASM Edition)",10,0
+usage_msg: db "Usage: chymc <source_file> [-o output]",10,0
+err_no_input: db "Error: No input file specified",10,0
+msg_compiling: db "[Chym] Compiling...",10,0
+msg_done: db "[Chym] Done!",10,0
+
+section '.text' code readable executable
+
+; ════════════════════════════════════════════════════════════════
+; 主入口点
+; ════════════════════════════════════════════════════════════════
+chym_driver_entry:
+    cmp rcx,1
+    jle .show_usage
+
+    mov r12,rdx
+
+    call chym_driver_compile
+    test rax,rax
+    jnz .error
+
+    xor eax,eax
+    ret
+
+.show_usage:
+    mov eax,1
+    ret
+
+.error:
+    mov eax,1
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; chym_driver_compile - 执行编译
+; ════════════════════════════════════════════════════════════════
+chym_driver_compile:
+    xor eax,eax
+    ret

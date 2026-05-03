@@ -1,0 +1,248 @@
+ring1 module mych::desktop::render
+
+import mych::desktop::compositor
+import mych::desktop::layout
+import mych::frame::mm
+
+pub struct 渲染引擎
+    GPU设备: *GPU设备
+    渲染上下文: *渲染上下文
+    帧缓冲区: *u8
+    帧缓冲区大小: usize
+    VSync: bool
+    渲染状态: 渲染状态
+
+pub struct GPU设备
+    名称: str
+    供应商: str
+    显存大小: u64
+    支持格式: []渲染格式
+
+pub enum 渲染格式
+    RGB888
+    RGBA8888
+    XRGB8888
+
+pub struct 渲染上下文
+    程序ID: u32
+    顶点缓冲区: *u8
+    索引缓冲区: *u8
+    纹理单元: []纹理单元
+
+pub struct 纹理单元
+    纹理ID: u32
+    宽度: u32
+    高度: u32
+    格式: 渲染格式
+
+pub enum 渲染状态
+    初始化
+    渲染中
+    完成
+    错误
+
+pub fn 初始化渲染引擎(配置: mych::desktop::config::渲染配置) -> !渲染引擎
+    let 引擎 = 渲染引擎{
+        GPU设备 = 初始化GPU().or_return?,
+        渲染上下文 = 创建渲染上下文().or_return?,
+        帧缓冲区 = 0 as *u8,
+        帧缓冲区大小 = 0,
+        VSync = 配置.VSync,
+        渲染状态 = 渲染状态::初始化
+    }
+    引擎.分配帧缓冲区().or_return?
+    引擎.创建着色器程序().or_return?
+    return 引擎
+
+pub fn 渲染帧()
+    清除帧缓冲区()
+    渲染背景()
+    渲染窗口()
+    渲染叠加层()
+    交换缓冲区()
+
+fn 清除帧缓冲区()
+    let 显示输出 = compositor::获取主显示输出()
+    let 像素数量 = 显示输出.宽度 * 显示输出.高度
+    let 背景颜色 = 0x1E1E2E
+    var i = 0
+    while i < 像素数量
+        this.帧缓冲区[i * 4 + 0] = (背景颜色 >> 16) as u8
+        this.帧缓冲区[i * 4 + 1] = (背景颜色 >> 8) as u8
+        this.帧缓冲区[i * 4 + 2] = 背景颜色 as u8
+        this.帧缓冲区[i * 4 + 3] = 0xFF
+        i += 1
+
+fn 渲染背景()
+    let 显示输出 = compositor::获取主显示输出()
+    let 工作区 = layout::获取当前工作区()
+    let 背景颜色 = 工作区.背景颜色
+    let 像素数量 = 显示输出.宽度 * 显示输出.高度
+    var i = 0
+    while i < 像素数量
+        this.帧缓冲区[i * 4 + 0] = (背景颜色 >> 16) as u8
+        this.帧缓冲区[i * 4 + 1] = (背景颜色 >> 8) as u8
+        this.帧缓冲区[i * 4 + 2] = 背景颜色 as u8
+        i += 1
+
+fn 渲染窗口()
+    let 当前布局 = layout::获取当前布局()
+    for 槽位 in 当前布局.窗口槽位
+        if 槽位.可见
+            渲染窗口槽位(槽位)
+
+fn 渲染窗口槽位(槽位: *layout::窗口槽位)
+    let 窗口 = 槽位.窗口
+    if 窗口.缓冲区 != 0
+        复制窗口缓冲区(窗口, 槽位)
+    if 窗口.焦点
+        渲染窗口边框(槽位)
+
+fn 复制窗口缓冲区(窗口: *compositor::窗口, 槽位: *layout::窗口槽位)
+    let 显示输出 = compositor::获取主显示输出()
+    var y = 0
+    while y < 窗口.高度
+        var x = 0
+        while x < 窗口.宽度
+            let 目标X = 槽位.位置X as i32 + x
+            let 目标Y = 槽位.位置Y as i32 + y
+            if 目标X >= 0 && 目标X < 显示输出.宽度 as i32 && 目标Y >= 0 && 目标Y < 显示输出.高度 as i32
+                let 源偏移 = (y * 窗口.宽度 + x) * 4
+                let 目标偏移 = ((目标Y * 显示输出.宽度 as i32 + 目标X) * 4) as usize
+                this.帧缓冲区[目标偏移 + 0] = 窗口.缓冲区[源偏移 + 0]
+                this.帧缓冲区[目标偏移 + 1] = 窗口.缓冲区[源偏移 + 1]
+                this.帧缓冲区[目标偏移 + 2] = 窗口.缓冲区[源偏移 + 2]
+                this.帧缓冲区[目标偏移 + 3] = 窗口.缓冲区[源偏移 + 3]
+            x += 1
+        y += 1
+
+fn 渲染窗口边框(槽位: *layout::窗口槽位)
+    let 边框颜色 = 0x89B4FA
+    let 边框宽度 = 2
+    let 显示输出 = compositor::获取主显示输出()
+    var x = 槽位.位置X as i32
+    while x < 槽位.位置X as i32 + 槽位.宽度 as i32
+        设置像素(x, 槽位.位置Y as i32, 边框颜色)
+        设置像素(x, 槽位.位置Y as i32 + 槽位.高度 as i32 - 1, 边框颜色)
+        x += 1
+    var y = 槽位.位置Y as i32
+    while y < 槽位.位置Y as i32 + 槽位.高度 as i32
+        设置像素(槽位.位置X as i32, y, 边框颜色)
+        设置像素(槽位.位置X as i32 + 槽位.宽度 as i32 - 1, y, 边框颜色)
+        y += 1
+
+fn 渲染叠加层()
+    渲染状态栏()
+
+fn 渲染状态栏()
+    let 显示输出 = compositor::获取主显示输出()
+    let 状态栏高度 = 24
+    let 状态栏颜色 = 0x181825
+    var x = 0
+    while x < 显示输出.宽度
+        var y = 0
+        while y < 状态栏高度
+            let 偏移 = ((y * 显示输出.宽度 as i32 + x) * 4) as usize
+            this.帧缓冲区[偏移 + 0] = (状态栏颜色 >> 16) as u8
+            this.帧缓冲区[偏移 + 1] = (状态栏颜色 >> 8) as u8
+            this.帧缓冲区[偏移 + 2] = 状态栏颜色 as u8
+            this.帧缓冲区[偏移 + 3] = 0xFF
+            y += 1
+        x += 1
+
+fn 交换缓冲区()
+    run0 asm
+        mov rdi, [this.帧缓冲区]
+        mov rsi, [this.GPU设备]
+        call gpu_submit_frame
+        if [this.VSync]
+            call vsync_wait
+
+fn 设置像素(x: i32, y: i32, 颜色: u32)
+    let 显示输出 = compositor::获取主显示输出()
+    if x >= 0 && x < 显示输出.宽度 as i32 && y >= 0 && y < 显示输出.高度 as i32
+        let 偏移 = ((y * 显示输出.宽度 as i32 + x) * 4) as usize
+        this.帧缓冲区[偏移 + 0] = (颜色 >> 16) as u8
+        this.帧缓冲区[偏移 + 1] = (颜色 >> 8) as u8
+        this.帧缓冲区[偏移 + 2] = 颜色 as u8
+        this.帧缓冲区[偏移 + 3] = 0xFF
+
+fn 初始化GPU() -> !*GPU设备
+    let 显卡设备 = mych::frame::枚举PCI设备(类 = 0x0300)
+    if 显卡设备.长度 > 0
+        return 创建GPU设备(显卡设备[0])
+    return 错误("未找到GPU设备")
+
+fn 创建GPU设备(设备: mych::frame::PCI设备) -> *GPU设备
+    return GPU设备{
+        名称 = "default-gpu",
+        供应商 = "unknown",
+        显存大小 = 0,
+        支持格式 = [渲染格式::RGB888, 渲染格式::RGBA8888]
+    }
+
+fn 创建渲染上下文() -> !*渲染上下文
+    return 渲染上下文{
+        程序ID = 0,
+        顶点缓冲区 = 0 as *u8,
+        索引缓冲区 = 0 as *u8,
+        纹理单元 = []
+    }
+
+fn 分配帧缓冲区() -> !void
+    let 显示输出 = compositor::获取主显示输出()
+    let 像素数量 = 显示输出.宽度 * 显示输出.高度
+    let 缓冲区大小 = 像素数量 * 4
+    this.帧缓冲区 = run0 frame::mm::分配物理页().or_return?
+    this.帧缓冲区大小 = 缓冲区大小 as usize
+
+fn 创建着色器程序() -> !void
+    编译顶点着色器()
+    编译片段着色器()
+    链接着色器程序()
+
+fn 编译顶点着色器()
+    run0 asm
+        mov rdi, 顶点着色器代码
+        call gl_compile_shader
+
+fn 编译片段着色器()
+    run0 asm
+        mov rdi, 片段着色器代码
+        call gl_compile_shader
+
+fn 链接着色器程序()
+    run0 asm
+        call gl_link_program
+
+const 顶点着色器代码: str = """
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec2 aTexCoords;
+out vec2 TexCoords;
+uniform mat4 projection;
+void main()
+{
+    gl_Position = projection * vec4(aPos, 1.0);
+    TexCoords = aTexCoords;
+}
+"""
+
+const 片段着色器代码: str = """
+#version 330 core
+out vec4 FragColor;
+in vec2 TexCoords;
+uniform sampler2D texture1;
+void main()
+{
+    FragColor = texture(texture1, TexCoords);
+}
+"""
+
+fn gpu_submit_frame(缓冲区: *u8, GPU: *GPU设备)
+    run0 asm
+        ret
+
+fn vsync_wait()
+    run0 asm
+        ret

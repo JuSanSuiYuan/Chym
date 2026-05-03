@@ -1,0 +1,53 @@
+{
+  "name": "chym",
+  "version": "2026.3.12",
+  "description": "NASM + WebAssembly 混合编译器 · 双环安全模型 · 彻底无注释",
+  "compiler": {
+    "frontend": "wasm",
+    "backend": ["nasm", "wasm"]
+  },
+  "targets": ["wasm32-wasi", "native", "hybrid"],
+  "features": {
+    "dual_ring": true,
+    "go_style_concurrency": true,
+    "rust_style_async": true,
+    "erlang_style_actor": true,
+    "julia_style_broadcast": true,
+    "ecs_architecture": true,
+    "odin_error_handling": true,
+    "matrix_operations": true,
+    "simd_support": true,
+    "inline_assembly": true
+  },
+  "stdlib": [
+    "lib/内存/分配器.chym",
+    "lib/系统/系统调用.chym",
+    "lib/集合/向量.chym",
+    "lib/字符串/字符串.chym",
+    "lib/并发/channel.chym",
+    "lib/异步/async.chym",
+    "lib/Actor/Actor.chym",
+    "lib/ECS/ECS.chym",
+    "lib/广播/广播.chym",
+    "lib/SIMD/SIMD操作.chym"
+  ],
+  "tools": {
+    "shell": "tools/chymSh/chymSh.asm",
+    "ide": "tools/chymCode/README.md",
+    "terminal": "tools/chymTerm/README.md"
+  },
+  "examples": [
+    "examples/hello.chym",
+    "examples/ring_demo.chym",
+    "examples/error_handling.chym",
+    "examples/match_demo.chym",
+    "examples/simd_demo.chym",
+    "examples/matrix_demo.chym",
+    "examples/soa_demo.chym",
+    "examples/goroutine_demo.chym",
+    "examples/actor_demo.chym",
+    "examples/async_demo.chym",
+    "examples/ecs_demo.chym",
+    "examples/broadcast_demo.chym"
+  ]
+}

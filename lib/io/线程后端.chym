@@ -1,0 +1,280 @@
+ring1 module chym::io::线程后端
+
+import 异步
+
+struct 线程池运行时
+    var 线程数: u32
+    var 队列: *io请求队列
+    var 工作线程: []*io工作线程
+    var 运行中: bool
+    var 完成端口: *完成端口
+
+struct io工作线程
+    var 线程id: u64
+    var 状态: 线程状态
+    var 当前任务: *io请求
+
+enum 线程状态
+    空闲
+    忙碌
+    已停止
+    错误
+
+struct io请求
+    var 类型: io操作类型
+    var 描述符: i32
+    var 缓冲: []u8
+    var 长度: usize
+    var 偏移量: u64
+    var 回调: fn(!usize)
+    var 结果: io操作结果
+    var 完成: bool
+
+enum io操作类型
+    读取
+    写入
+    接受连接
+    关闭
+    统计
+
+union io操作结果
+    读取结果(usize)
+    写入结果(void)
+    连接结果(i32)
+    错误码(i32)
+
+struct io请求队列
+    var 队列: []*io请求
+    var 头: u64
+    var 尾: u64
+    var 容量: u64
+    var 锁: *异步::mutex
+
+struct 完成端口
+    var 句柄: i32
+    var 事件队列: []io完成事件
+    var 通知: *异步::condition
+
+struct io完成事件
+    var 请求: *io请求
+    var 结果: io操作结果
+    var 错误码: i32
+
+fn 线程池运行时::创建(线程数: u32) -> 线程池运行时
+    var 运行时 = 线程池运行时 {
+        .线程数 = 线程数,
+        .队列 = 创建请求队列(1024),
+        .工作线程 = []*io工作线程{},
+        .运行中 = false,
+        .完成端口 = 创建完成端口()
+    }
+    
+    运行时.启动()
+    
+    return 运行时
+
+fn 线程池运行时::启动(self: *Self)
+    self.运行中 = true
+    
+    var i: u32 = 0
+    while i < self.线程数
+        let 线程 = 创建工作线程(i)
+        self.工作线程.添加(线程)
+        chym_runtime_spawn(工作线程函数, 线程)
+        i = i + 1
+
+fn 线程池运行时::停止(self: *Self)
+    self.运行中 = false
+    
+    for 线程 in self.工作线程
+        线程.状态 = 线程状态::已停止
+    
+    self.工作线程.清除()
+
+fn 线程池运行时::读取(self: *Self, 描述符: i32, 缓冲: []u8) -> !usize
+    let 请求 = 创建io请求(io操作类型::读取, 描述符, 缓冲, 缓冲.长度, 0)
+    
+    self.队列.推入(请求)
+    
+    loop
+        if 请求.完成
+            break
+        chym_runtime_yield()
+    
+    match 请求.结果
+        io操作结果::读取结果(字节数) ->
+            return ok(字节数)
+        io操作结果::错误码(错误) ->
+            return err(错误)
+        else ->
+            return err(-1)
+
+fn 线程池运行时::写入(self: *Self, 描述符: i32, 数据: []const u8) -> !void
+    let 请求 = 创建io请求(io操作类型::写入, 描述符, 数据, 数据.长度, 0)
+    
+    self.队列.推入(请求)
+    
+    loop
+        if 请求.完成
+            break
+        chym_runtime_yield()
+    
+    match 请求.结果
+        io操作结果::写入结果(_) ->
+            return ok()
+        io操作结果::错误码(错误) ->
+            return err(错误)
+        else ->
+            return err(-1)
+
+fn 线程池运行时::接受连接(self: *Self, 描述符: i32) -> !i32
+    let 空缓冲 = []u8{}
+    let 请求 = 创建io请求(io操作类型::接受连接, 描述符, 空缓冲, 0, 0)
+    
+    self.队列.推入(请求)
+    
+    loop
+        if 请求.完成
+            break
+        chym_runtime_yield()
+    
+    match 请求.结果
+        io操作结果::连接结果(fd) ->
+            return ok(fd)
+        io操作结果::错误码(错误) ->
+            return err(错误)
+        else ->
+            return err(-1)
+
+fn 线程池运行时::关闭(self: *Self, 描述符: i32) -> !void
+    let 空缓冲 = []u8{}
+    let 请求 = 创建io请求(io操作类型::关闭, 描述符, 空缓冲, 0, 0)
+    
+    self.队列.推入(请求)
+    
+    loop
+        if 请求.完成
+            break
+        chym_runtime_yield()
+
+fn 创建工作线程(id: u32) -> *io工作线程
+    var 线程 = io工作线程 {
+        .线程id = id,
+        .状态 = 线程状态::空闲,
+        .当前任务 = nil
+    }
+    return &线程
+
+fn 工作线程函数(参数: *)
+    let 线程 = (*io工作线程)(参数)
+    
+    loop
+        if 线程.状态 == 线程状态::已停止
+            break
+        
+        let 任务 = 线程.获取任务()
+        if 任务 == nil
+            chym_runtime_yield()
+            continue
+        
+        线程.状态 = 线程状态::忙碌
+        线程.当前任务 = 任务
+        
+        match 任务.类型
+            io操作类型::读取 ->
+                执行读取操作(任务)
+            io操作类型::写入 ->
+                执行写入操作(任务)
+            io操作类型::接受连接 ->
+                执行接受连接操作(任务)
+            io操作类型::关闭 ->
+                执行关闭操作(任务)
+        
+        任务.完成 = true
+        线程.状态 = 线程状态::空闲
+        线程.当前任务 = nil
+
+fn io工作线程::获取任务(self: *Self) -> *io请求
+    return nil
+
+fn 创建请求队列(容量: u64) -> *io请求队列
+    var 队列 = io请求队列 {
+        .队列 = []*io请求{},
+        .头 = 0,
+        .尾 = 0,
+        .容量 = 容量,
+        .锁 = 异步::mutex::new()
+    }
+    return &队列
+
+fn io请求队列::推入(self: *Self, 请求: *io请求)
+    self.锁.lock()
+    self.队列.添加(请求)
+    self.锁.unlock()
+
+fn io请求队列::弹出(self: *Self) -> *io请求
+    self.锁.lock()
+    if self.队列.长度 == 0
+        self.锁.unlock()
+        return nil
+    
+    let 请求 = self.队列[0]
+    self.队列.移除(0)
+    self.锁.unlock()
+    return 请求
+
+fn 创建io请求(类型: io操作类型, 描述符: i32, 缓冲: []u8, 长度: usize, 偏移量: u64) -> *io请求
+    var 请求 = io请求 {
+        .类型 = 类型,
+        .描述符 = 描述符,
+        .缓冲 = 缓冲,
+        .长度 = 长度,
+        .偏移量 = 偏移量,
+        .回调 = nil,
+        .结果 = io操作结果::错误码(0),
+        .完成 = false
+    }
+    return &请求
+
+fn 创建完成端口() -> *完成端口
+    var 端口 = 完成端口 {
+        .句柄 = 0,
+        .事件队列 = []io完成事件{},
+        .通知 = nil
+    }
+    return &端口
+
+fn 执行读取操作(请求: *io请求)
+    let 字节数 = chym_runtime_read(请求.描述符, 请求.缓冲)
+    if 字节数 >= 0
+        请求.结果 = io操作结果::读取结果(字节数)
+    else
+        请求.结果 = io操作结果::错误码(字节数)
+
+fn 执行写入操作(请求: *io请求)
+    let 结果 = chym_runtime_write(请求.描述符, 请求.缓冲)
+    if 结果 == 0
+        请求.结果 = io操作结果::写入结果()
+    else
+        请求.结果 = io操作结果::错误码(结果)
+
+fn 执行接受连接操作(请求: *io请求)
+    let 新fd = chym_runtime_accept(请求.描述符)
+    if 新fd >= 0
+        请求.结果 = io操作结果::连接结果(新fd)
+    else
+        请求.结果 = io操作结果::错误码(新fd)
+
+fn 执行关闭操作(请求: *io请求)
+    let 结果 = chym_runtime_close(请求.描述符)
+    if 结果 == 0
+        请求.结果 = io操作结果::写入结果()
+    else
+        请求.结果 = io操作结果::错误码(结果)
+
+extern fn chym_runtime_read(描述符: i32, 缓冲: []u8) -> i64
+extern fn chym_runtime_write(描述符: i32, 数据: []u8) -> i64
+extern fn chym_runtime_accept(描述符: i32) -> i32
+extern fn chym_runtime_close(描述符: i32) -> i32
+extern fn chym_runtime_spawn(函数: fn(*), 参数: *) -> u64
+extern fn chym_runtime_yield()

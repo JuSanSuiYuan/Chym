@@ -1,0 +1,46 @@
+fn test_if() {
+  let x = 10;
+  if x > 5 {
+    puts("x > 5");
+  } else {
+    puts("x <= 5");
+  }
+}
+
+fn test_for() {
+  let sum = 0;
+  for i = 0; i < 3; i + 1 {
+    sum = sum + i;
+  }
+}
+
+fn test_while() {
+  let count = 0;
+  while count < 3 {
+    count = count + 1;
+  }
+}
+
+fn test_match(x) {
+  match x {
+    case 1:
+      puts("one");
+    case 2:
+      puts("two");
+    case _:
+      puts("other");
+  }
+}
+
+fn test_array() {
+  let arr = [1, 2, 3];
+}
+
+fn main() {
+  test_if();
+  test_for();
+  test_while();
+  test_match(1);
+  test_array();
+  puts("All tests done!");
+}

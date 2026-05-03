@@ -1,0 +1,11 @@
+fn test_basic() {
+  let a = 10;
+  let b = 20;
+  let c = a + b;
+  print_int(c);
+  puts("");
+}
+
+fn main() {
+  test_basic();
+}

@@ -1,0 +1,63 @@
+ring0 module mych::frame
+
+pub struct 引导信息
+    magic: u32
+    flags: u32
+    低内存: u32
+    高内存: u32
+    引导设备: u32
+    cmdline: str
+
+pub struct 中断帧
+    栈指针: u64
+    指令指针: u64
+    代码段: u64
+    cpu_flags: u64
+    栈指针用户: u64
+    协处理器: u64
+
+pub enum 页权限
+    只读
+    读写
+    执行
+    读写执行
+
+pub struct 物理页描述符
+    页号: u64
+    引用计数: u32
+    状态: 页状态
+
+pub enum 页状态
+    空闲
+    已分配
+    保留
+
+pub fn 内核入口(引导信息: *引导信息)
+    run0 asm
+        mov rax, cr3
+        call 初始化GDT
+        call 初始化IDT
+        call 初始化物理内存管理
+        call 跳转到ring1入口
+
+pub fn 初始化GDT()
+    run0 asm
+        lgdt [GDT描述符]
+
+pub fn 初始化IDT()
+    run0 asm
+        lidt [IDT描述符]
+
+pub fn 检测运⾏环境() -> 环境检测结果
+    var 结果 = 环境检测结果{}
+    run0 asm
+        cpuid
+        cmp eax, 1
+        jne 环境检测完成
+        mov byte [结果.是虚拟机], 1
+    环境检测完成:
+    return 结果
+
+pub struct 环境检测结果
+    是虚拟机: u8
+    支持裸机: u8

@@ -1,0 +1,71 @@
+ring1 module SIMD
+
+import 系统
+
+ring0 fn 矩阵乘_avx2(输出: *mut f32, 矩阵A: *const f32, 矩阵B: *const f32, 大小: usize)
+    asm
+        vmovdqu ymm0, [rdi]
+        vmovdqu ymm1, [rsi]
+        vfmaddps ymm2, ymm0, ymm1, ymm2
+        vmovdqu [rdx], ymm2
+        add rdi, 32
+        add rsi, 32
+        add rdx, 32
+        dec rcx
+        jnz矩阵乘_avx2
+
+ring0 fn 矩阵乘_avx512(输出: *mut f32, 矩阵A: *const f32, 矩阵B: *const f32, 大小: usize)
+    asm
+        vmovdqu32 zmm0, [rdi]
+        vmovdqu32 zmm1, [rsi]
+        vfmaddps zmm2, zmm0, zmm1, zmm2
+        vmovdqu32 [rdx], zmm2
+        add rdi, 64
+        add rsi, 64
+        add rdx, 64
+        dec rcx
+        jnz矩阵乘_avx512
+
+ring0 fn 广播加_avx(输出: *mut f32, 输入: *const f32, 标量: f32, 数量: usize)
+    asm
+        vbroadcastss ymm0, xmm0
+    .循环:
+        vmovups [rdi], ymm0
+        add rdi, 32
+        dec rcx
+        jnz .循环
+
+ring0 fn 点积_avx2(向量A: *const f32, 向量B: *const f32, 数量: usize) -> f32
+    asm
+        vxorps ymm0, ymm0, ymm0
+        vxorps ymm1, ymm1, ymm1
+    .循环:
+        vmovups ymm2, [rdi]
+        vmovups ymm3, [rsi]
+        vfmaddps ymm0, ymm2, ymm3, ymm0
+        add rdi, 32
+        add rsi, 32
+        dec rcx
+        jnz .循环
+        vextractf128 xmm1, ymm0, 1
+        vaddps xmm0, xmm0, xmm1
+        vhaddps xmm0, xmm0, xmm0
+        ret
+
+fn 矩阵乘法(输出: *mut f32, 矩阵A: *const f32, 矩阵B: *const f32, 大小: usize) -> !void
+    if 系统::支持_avx512()
+        run0
+            矩阵乘_avx512(输出, 矩阵A, 矩阵B, 大小)
+    elif 系统::支持_avx2()
+        run0
+            矩阵乘_avx2(输出, 矩阵A, 矩阵B, 大小)
+    else
+        return err(错误::SIMD不可用)
+    return ok(())
+
+fn 批量加法(输出: *mut f32, 输入: *const f32, 标量: f32, 数量: usize) -> !void
+    if not 系统::支持_avx2()
+        return err(错误::SIMD不可用)
+    run0
+        广播加_avx(输出, 输入, 标量, 数量)
+    return ok(())

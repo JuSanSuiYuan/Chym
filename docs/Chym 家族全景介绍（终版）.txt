@@ -1,0 +1,192 @@
+FILE: Chym 家族全景介绍（终版）.pdf
+Total pages: 5
+================================================================================
+
+--- Page 1 ---
+Chym 家族全景介绍（终版）
+Chym 不是⼀个单⼀的产品，⽽是⼀套以 “零妥协纯粹” 为哲学、⾯向 AI 原⽣时代的完整开发
+范式。它⽤ “双环架构” 统⼀了性能与安全，⽤ “万物皆 Markdown” 消融了代码、配置与⽂
+档的边界，⽤ “同名同源⾃反映射” 实现了从操作系统到可执⾏⽂件的终极同构。
+⼀、 核⼼哲学：定义本⾝
+“没有 OS 后缀，因为 MyCH 就是定义本⾝的那个词。”
+Chym 彻底摒弃历史包袱：
+1. 去中介化：摒弃 ELF/Mach-O 的陈旧结构、TOML/JSON 的配置噪⾳，⼀切回归本质。
+2. 契约即代码：程序不再“隐式依赖库”，⽽是“显式挂载资源”；配置不再是冰冷的键值对，
+⽽是⼈与 AI 共读的 。
+Package.md
+3. 透明即能⼒：⼆进制头部使⽤ UTF-8 魔术数，尾部⾃带 Markdown ⽂档，让⼈、机器与 AI 都
+能零⻔槛理解。
+⼆、 操作系统 MyCH：同名同源的⾃反映射
+MyCH 是 Chym 家族的运⾏基⽯，名称即是⽬标、格式与系统的三位⼀体。
+属性 定义
+名称 MyCH（⽆ OS 后缀，独⼀⽆⼆）
+编译器枚举
+b.target.os == .mych
+⽬标三元组 （如 ,
+arch-mych x86_64-mych wasm32-
+）
+mych
+核⼼机制 ⼀切皆挂载（替代传统的“⼀切皆⽂
+件”或动态链接）
+可执⾏格式
+.mych
+运⾏模式：
+Native 模式：直接运⾏在裸机上，Ring0 ⽤ FASM 驱动硬件，Ring1 运⾏业务。
+
+--- Page 2 ---
+Hosted 模式：通过 在 Linux/macOS 上沙箱运⾏，Ring0 映射为 WASM 运⾏时。
+mych-host
+三、 可执⾏格式 ：会说话的⼆进制
+.mych
+是 Chym 极简哲学的物理载体，让⼆进制从“数据块”变成“⾃解释的活⽂档”。
+.mych
+Plain Text
+1 ┌──────────────────────────────────────┐
+⼀眼识别，⽆字节序烦恼
+2 │ 1. Header (UTF-8 Magic: "MyCH") │ ← hexdump
+3 │ - Mode: Native / Hosted │
+4 │ - Mounts Offset / Markdown Offset │
+5 ├──────────────────────────────────────┤
+挂载契约 声明资源需求，替代动态库依赖
+6 │ 2. Mount Manifest ( ) │ ←
+7 │ - "/net:tcp" -> required │
+8 │ - "/dev/gpu" -> optional │
+9 ├──────────────────────────────────────┤
+双环数据
+10 │ 3. Segments ( ) │
+特权 实现 汇编优化
+11 │ - __RING0 ( / /FASM ) │
+业务 接⼝
+12 │ - __RING1 ( / /WASM) │
+零拷⻉类型布局
+13 │ - __SOA_SCHEMA ( ) │
+14 ├──────────────────────────────────────┤
+直接读取，⽂档即⼆进制⼀部分
+15 │ 4. Tail Markdown Zone │ ← AI
+项⽬说明、 ⽂档、 协作规则
+16 │ - API AI │
+17 └──────────────────────────────────────┘
+四、 语⾔架构：WASM + FASM 双环分层
+Chym 编译器 ( ) 采⽤ WASM 前端 + FASM 后端 混合架构，实现⾃举、可移植与极致性能的统
+chc
+⼀。
+环级 职责 技术⼿段 类⽐
+Ring1 (接⼝层) 业务逻辑 WASM 安全沙箱、 应⽤层
+声明式语法
+Ring0 (实现层) 系统核⼼/热点 FASM ⼿写汇编、 内核层
+直接内存访问
+双重⾃举闭环：
+WASM ⾃举前端：保证可移植性与安全隔离。
+
+--- Page 3 ---
+FASM ⾃⾝后举：为后端提供极致性能与多格式原⽣输出，与 Chym 的⾃举哲学完美共鸣。
+五、 配置与⽂档体系：万物皆 Markdown
+Chym 彻底告别 TOML/JSON，全⾯拥抱标准 Markdown：
+1. 包管理器配置：
+Package.md
+既是配置⽂件，也是项⽬说明书，更是 AI 协作规范。
+2. 锁⽂件：
+chp.lock
+⼈类可读的纯⽂本锁⽂件，⽅便排查依赖冲突。
+3. ⽂档引擎：
+chymdoc
+开发者只写纯 ，底层隐式获得 MyST/ReST 级别的交叉引⽤与 PDF 排版能⼒，并可将⽂档节
+.md
+点转换为 HVML 式渲染指令流，实现“⽂档即界⾯”。
+六、 ⼯具链家族完整图谱
+Chym ⼯具链采⽤极简命名，各司其职、能⼒互补：
+🔧 编译与构建
+⼯具 全称 定位 核⼼能⼒
+chc Chym Compiler 编译器 WASM 前端 +
+FASM 后端，双环
+混合编译
+chu chymup 版本与⼯具链管理 多版本共存、⽬标
+器 安装、环境切换
+（类⽐ rustup）
+chp chympm 包管理器 依赖解析、发布拉
+取、⼯作区管理、
+⽣成
+chp.lock
+🖥 交互环境
+⼯具 全称 定位 核⼼能⼒
+
+--- Page 4 ---
+chymSh Chym Shell 默认 Shell 即时编译、双环切
+换、挂载命名空间
+操作
+chymCode Chym Code 默认 IDE GPU 加速渲染、AI
+辅助、实时协作
+chymTerm Chym Terminal 默认 CLI 极致控制、显式诊
+断、脚本⾃动化
+📖 ⽂档与知识
+⼯具 全称 定位 核⼼能⼒
+chymdoc Chym Doc ⽂档引擎 ⾃举 MyST 解析、
+尾部 Markdown ⽣
+成、AI 交互
+（ ）
+chymdoc ask
+⚙ 运⾏时
+⼯具 全称 定位 核⼼能⼒
+mych-host MyCH Host 宿主模式运⾏时 在⾮ MyCH 环境下
+沙箱运⾏ ⽂
+.mych
+件
+七、 三剑客协作： + +
+chu chp chc
+标准开发⼯作流演⽰：
+Bash
+：准备环境
+1 # 1. chu
+2 chu install stable
+3 chu target add wasm32-mych
+4
+：初始化项⽬与依赖
+5 # 2. chp
+6 chp init my-service && cd my-service
+7 chp add mych-io@^0.2.0
+8 chp install
+
+--- Page 5 ---
+9
+：编译构建
+10 # 3. chc
+沙箱版
+11 chc build --target=wasm32-mych -o my-service.mych #
+原⽣版
+12 chc build --target=x86_64-mych -o my-service-native.mych #
+13
+：⽣成与交互⽂档
+14 # 4. chymdoc
+15 chymdoc build docs/ -o site/
+如何在 中使⽤ ？
+16 chymdoc ask " Ring0 io_uring "
+17
+：发布
+18 # 5. chp
+19 chp publish
+⼋、 总结：从“机器执⾏”到“智能体理解”
+Plain Text
+传统范式： 代码 配置 独⽴⽂档站 编译器 机器执⾏
+1 + TOML + → →
+2 ↓
+范式： 代码即配置即⽂档 机器执⾏ 理解
+3 Chym → chc/chymdoc → + AI
+维度 传统⽣态 Chym 家族
+操作系统 名称为某 OS MyCH（定义本⾝）
+⽂件格式 ELF/Mach-O 统⼀ （同名同源）
+.mych
+配置语⾔ TOML/JSON/YAML 标准 Markdown
+( )
+Package.md
+⽂档系统 外部⽂档站 + Sphinx ⾃举 ，尾部⾃嵌
+chymdoc
+⼊
+⼯具链 碎⽚化命名 极简家族 ( / / /
+chu chp chc
+)
+chym*
+AI 协作 需额外适配 原⽣ AI-Ready
+Chym 的终极愿景：
+让代码在编译前是⼈类可读的⽂档，在编译后是机器⾼效的指令，在运⾏时是 AI 可理解的知识
+⸺实现 ⼈机智能体的终极协同。
+

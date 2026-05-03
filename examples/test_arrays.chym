@@ -1,0 +1,15 @@
+fn test_arrays() {
+  let arr = [1, 2, 3];
+  let x = arr[0];
+  print_int(x);
+  puts("");
+
+  let mat = [1, 2; 3, 4];
+  let y = mat[0];
+  print_int(y);
+  puts("");
+}
+
+fn main() {
+  test_arrays();
+}

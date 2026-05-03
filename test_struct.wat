@@ -1,0 +1,1 @@
+(module (memory 1) (type $my_struct (struct (field (mut i32)))) (func (export "test") (result i32) (i32.const 42)))

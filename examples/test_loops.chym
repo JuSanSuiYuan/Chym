@@ -1,0 +1,25 @@
+fn test_for() {
+  let sum = 0;
+  for i = 0; i < 5; i + 1 {
+    sum = sum + i;
+  }
+  puts("for done, sum = ");
+  print_int(sum);
+  puts("");
+}
+
+fn test_while() {
+  let count = 0;
+  while count < 3 {
+    count = count + 1;
+  }
+  puts("while done, count = ");
+  print_int(count);
+  puts("");
+}
+
+fn main() {
+  test_for();
+  test_while();
+  puts("All tests done!");
+}

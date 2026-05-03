@@ -1,0 +1,75 @@
+ring1 module 并发
+
+fn make(通道类型: type, 缓冲: usize) -> channel<通道类型>
+    return channel<通道类型> {
+        .缓冲区 = make([]通道类型, 缓冲),
+        .容量 = 缓冲,
+        .长度 = 0,
+        .发送者列表 = []sender<通道类型>{},
+        .接收者列表 = []receiver<通道类型>{}
+    }
+
+fn spawn(函数: fn(*), 参数: *) -> handle
+    return chym_runtime_spawn(函数, 参数)
+
+fn select(通道列表: []channel<?>, 默认分支: fn()) -> !any
+    for ch in 通道列表
+        if ch.长度 > 0
+            let 值 = <- ch
+            return ok(值)
+    默认分支()
+    return err(错误::无就绪通道)
+
+fn parallel(函数: fn(?), 数据: []?) -> []!
+    var 结果 = []!{}
+    for 项 in 数据
+        结果.添加(spawn 线程池.submit(函数, 项))
+    return 结果
+
+fn gather(任务列表: []future<?>) -> ![]?
+    var 结果 = []?{}
+    for 任务 in 任务列表
+        let 值 = await 任务
+        结果.添加(值)
+    return ok(结果)
+
+struct channel<T>
+    var 缓冲区: []T
+    var 容量: usize
+    var 长度: usize
+    var 发送者列表: []sender<T>
+    var 接收者列表: []receiver<T>
+    var 锁: mutex
+
+struct sender<T>
+    var 通道: *channel<T>
+    var 已关闭: bool
+
+struct receiver<T>
+    var 通道: *channel<T>
+    var 已关闭: bool
+
+struct handle
+    var id: u64
+    var 线程: thread
+
+struct thread
+    var id: u64
+    var 栈大小: usize
+
+struct future<T>
+    var 状态: future状态<T>
+    var 结果: T
+
+enum future状态<T>
+    等待中
+    运行中
+    已完成
+    已失败
+
+enum 错误
+    通道已关闭
+    通道已满
+    通道为空
+    无就绪通道
+    超时

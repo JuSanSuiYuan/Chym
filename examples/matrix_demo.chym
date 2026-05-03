@@ -1,0 +1,39 @@
+ring1 module 矩阵演示
+
+import SIMD
+
+fn main() !void
+    let 矩阵A = [1, 2; 3, 4]
+    let 矩阵B = [5, 6; 7, 8]
+    let 结果 = 矩阵A + 矩阵B
+    println!("矩阵A:\n{}", 矩阵A)
+    println!("矩阵B:\n{}", 矩阵B)
+    println!("A + B:\n{}", 结果)
+    let 标量结果 = 矩阵A * 2
+    println!("A * 2:\n{}", 标量结果)
+    let 元素 = 矩阵A[0, 1]
+    println!("A[0,1] = {}", 元素)
+    let 转置结果 = 矩阵A.转置()
+    println!("A转置:\n{}", 转置结果)
+    return
+
+fn 矩阵加法(A: [][]i32, B: [][]i32) -> ![][]i32
+    if A.长度 != B.长度 or A[0].长度 != B[0].长度
+        return err(错误::维度不匹配)
+    let 行数 = A.长度
+    let 列数 = A[0].长度
+    var 结果 = 创建矩阵(行数, 列数)
+    for i in 0..行数
+        for j in 0..列数
+            结果[i][j] = A[i][j] + B[i][j]
+    return ok(结果)
+
+fn 创建矩阵(行数: usize, 列数: usize) -> [][]i32
+    var 矩阵 = [][]i32{}
+    for i in 0..行数
+        矩阵.添加([]i32{0, 0, 0})
+    return 矩阵
+
+enum 错误
+    维度不匹配
+    矩阵乘法失败

@@ -1,0 +1,127 @@
+ring1 module 异步
+
+async fn sleep(毫秒: u32)
+    chym_runtime_sleep(毫秒)
+
+async fn spawn(函数: async fn(*) -> !R, 参数: *) -> future<R>
+    return chym_runtime_spawn_async(函数, 参数)
+
+async fn join(任务列表: []future<?>) -> ![]?
+    var 结果 = []?{}
+    for 任务 in 任务列表
+        let 值 = await 任务
+        结果.添加(值)
+    return ok(结果)
+
+async fn race(任务列表: []future<T>) -> T
+    for 任务 in 任务列表
+        select
+            case 值 := await 任务:
+                return 值
+
+async fn timeout(任务: future<T>, 超时毫秒: u32) -> !T
+    let 超时任务 = spawn(async fn() -> !T
+        await sleep(超时毫秒)
+        return err(错误::超时)
+    , nil)
+
+    select
+        case 值 := await 任务:
+            return ok(值)
+        case <- 超时任务:
+            return err(错误::超时)
+
+fn await(任务: future<T>) -> T
+    loop
+        match 任务.状态
+            已完成
+                return 任务.结果
+            已失败
+                panic("异步任务失败")
+            else
+                chym_runtime_yield()
+
+struct future<T>
+    var 状态: future状态<T>
+    var 结果: T
+    var 等待者: []fn(T)
+
+enum future状态<T>
+    等待中
+    运行中
+    已完成
+    已失败
+
+enum 错误
+    超时
+    取消
+    任务失败
+
+struct async_context
+    var 栈: []u8
+    var 状态: async状态
+    var 父上下文: *async_context
+
+enum async状态
+    挂起
+    运行
+    完成
+    取消
+
+struct promise<T>
+    var future: future<T>
+    var resolve: fn(T)
+    var reject: fn(错误)
+
+struct mutex
+    var 持有者: u64
+    var 计数: i32
+    var 等待队列: []fn()
+
+struct semaphore
+    var 值: i32
+    var 等待队列: []fn()
+
+struct condition
+    var 等待队列: []channel<?>
+
+fn mutex::new() -> mutex
+    return mutex {
+        .持有者 = 0,
+        .计数 = 0,
+        .等待队列 = []fn(){}
+    }
+
+fn mutex::lock(锁: *mutex)
+    let 当前线程 = chym_runtime_current_thread()
+    if 锁.持有者 == 当前线程
+        锁.计数 = 锁.计数 + 1
+        return
+    loop
+        if chym_runtime_cas(锁.持有者, 0, 当前线程)
+            锁.计数 = 1
+            return
+        chym_runtime_yield()
+
+fn mutex::unlock(锁: *mutex)
+    let 当前线程 = chym_runtime_current_thread()
+    if 锁.持有者 != 当前线程
+        return
+    锁.计数 = 锁.计数 - 1
+    if 锁.计数 == 0
+        锁.持有者 = 0
+
+fn semaphore::new(初始值: i32) -> semaphore
+    return semaphore {
+        .值 = 初始值,
+        .等待队列 = []fn(){}
+    }
+
+fn semaphore::wait(信号: *semaphore)
+    if 信号.值 > 0
+        信号.值 = 信号.值 - 1
+        return
+    chym_runtime_yield()
+
+fn semaphore::post(信号: *semaphore)
+    信号.值 = 信号.值 + 1

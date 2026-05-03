@@ -1,0 +1,50 @@
+ring1 module 系统
+
+import 内存
+
+fn 阻塞(毫秒: u32)
+    chym_runtime_sleep(毫秒)
+
+fn 时间戳() -> u64
+    return chym_runtime_timestamp()
+
+fn CPU核心数() -> usize
+    return chym_runtime_cpu_count()
+
+fn 页面大小() -> usize
+    return chym_runtime_page_size()
+
+fn 支持_avx2() -> bool
+    return chym_runtime_cpu_capabilities() & 0x01 != 0
+
+fn 支持_avx512() -> bool
+    return chym_runtime_cpu_capabilities() & 0x02 != 0
+
+fn 支持_sse4() -> bool
+    return chym_runtime_cpu_capabilities() & 0x04 != 0
+
+fn 退出(代码: i32)
+    chym_runtime_exit(代码)
+
+fn 环境变量(名称: str) -> !str
+    let 值 = chym_runtime_getenv(名称)
+    if 值 == nil
+        return err(错误::环境变量未找到)
+    return ok(值)
+
+fn 设置环境变量(名称: str, 值: str) -> !void
+    if chym_runtime_setenv(名称, 值) == 0
+        return ok(())
+    return err(错误::环境变量设置失败)
+
+fn 当前工作目录() -> !str
+    let 路径 = chym_runtime_cwd()
+    if 路径 == nil
+        return err(错误::工作目录获取失败)
+    return ok(路径)
+
+enum 错误
+    环境变量未找到
+    环境变量设置失败
+    工作目录获取失败
+    系统调用失败

@@ -1,0 +1,34 @@
+export fn add(a, b) {
+    return a + b;
+}
+
+export fn sub(a, b) {
+    return a - b;
+}
+
+export fn mul(a, b) {
+    return a * b;
+}
+
+export fn div(a, b) !i32 {
+    if b == 0 {
+        return err(0);
+    }
+    return ok(a / b);
+}
+
+export fn factorial(n) !i32 {
+    if n < 0 {
+        return err(-1);
+    }
+    if n <= 1 {
+        return ok(1);
+    }
+    let result = 1;
+    let i = 2;
+    while i <= n {
+        result = result * i;
+        i = i + 1;
+    }
+    return ok(result);
+}

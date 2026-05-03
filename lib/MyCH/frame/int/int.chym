@@ -1,0 +1,65 @@
+ring0 module mych::frame::int
+
+import mych::frame
+
+pub fn 注册中断处理(向量: u8, 处理函数: *fn(中断帧))
+    run0 asm
+        movzx rax, byte [向量]
+        mov rbx, [处理函数]
+        mov [IDT基址 + rax * 16], rbx
+
+pub fn 中断分发入口(帧: *中断帧)
+    match 帧.向量号
+        0x00 => 除零错误处理(帧)
+        0x0E => 页面错误处理(帧)
+        0x20 => 时钟中断处理(帧)
+        0x80 => 系统调用处理(帧)
+        _ => 通用中断处理(帧)
+
+fn 除零错误处理(帧: *中断帧)
+    run0 asm
+        mov rdi, [帧]
+        call panic_with_message
+        ude
+
+fn 页面错误处理(帧: *中断帧)
+    run0 asm
+        mov rax, cr2
+        mov rdi, rax
+        call 页面错误恢复
+        iretq
+
+fn 时钟中断处理(帧: *中断帧)
+    run0 asm
+        mov al, 0x20
+        out 0x20, al
+        call 调度器时钟事件
+        iretq
+
+fn 通用中断处理(帧: *中断帧)
+    run0 asm
+        iretq
+
+fn panic_with_message(消息: str)
+    run0 asm
+        hlt
+        jmp panic_with_message
+
+fn 页面错误恢复(地址: u64) -> u64
+    var 页表项 = 查找页表项(地址)
+    if 页表项 == 0
+        return 分配新页并映射(地址)
+    return 页表项
+
+fn 查找页表项(地址: u64) -> u64
+    run0 asm
+        mov rax, [地址]
+        shr rax, 12
+        mov rdx, cr3
+        mov rax, [rdx + rax * 8]
+        ret
+
+fn 分配新页并映射(地址: u64) -> u64
+    var 新页 = 分配物理页()
+    映射页表(地址, 新页, 读写)
+    return 新页

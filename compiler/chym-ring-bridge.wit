@@ -1,0 +1,238 @@
+; ════════════════════════════════════════════════════════════════
+; chym-ring-bridge.wit - Chym Ring Bridge WIT 接口定义
+; 版本: 2026.5.1
+; 功能: WASM ↔ x86-64 互调用的声明式接口契约
+;
+; 基于 Canonical ABI 标准，实现:
+;   - 类型自动降维/升维
+;   - 内存视图映射
+;   - 跨环生命周期管理
+; ════════════════════════════════════════════════════════════════
+
+; ════════════════════════════════════════════════════════════════
+; 包声明
+; ════════════════════════════════════════════════════════════════
+package chym:ring-bridge@1.0.0;
+
+; ════════════════════════════════════════════════════════════════
+; 核心接口: ring-bridge
+; 提供双环互调用的基础能力
+; ════════════════════════════════════════════════════════════════
+interface ring-bridge {
+
+  ; ─── 类型定义 ────────────────────────────────────────────
+
+  ; 缓冲区视图 (逻辑连续, 物理可能分散)
+  record buffer-view {
+    logical-base: u64,
+    total-length: u32,
+    segment-count: u16,
+    map-flags: u16,
+  }
+
+  ; 资源句柄 (用于跨环生命周期追踪)
+  resource resource-handle {
+    ; 确定性清理 - 调用者必须显式关闭
+    close: func() -> result<void, error>,
+
+    ; 获取底层原生地址 (不推荐, 仅用于高级场景)
+    get-native-addr: func() -> u64,
+  }
+
+  ; 关键资源句柄 (编译器强制线性类型检查)
+  resource critical-handle {
+    ; 确定性清理 - 编译器强制要求在作用域结束前调用
+    close: func() -> result<void, error>,
+
+    ; 检查是否已关闭
+    is-closed: func() -> bool,
+  }
+
+  ; 原生缓冲区 (GC 追踪, 自动释放)
+  resource native-buffer {
+    ; 获取缓冲区视图
+    get-view: func() -> buffer-view,
+
+    ; 扩展缓冲区大小
+    resize: func(new-size: u32) -> result<native-buffer, error>,
+  }
+
+  ; ─── 错误类型 ─────────────────────────────────────────────
+
+  variant error {
+    io-error(u32),
+    timeout,
+    not-found,
+    security-violation,
+    out-of-memory,
+    invalid-handle,
+    circular-reference,
+    gc-safe-point-required,
+  }
+
+  ; ─── 核心互调用函数 ──────────────────────────────────────
+
+  ; 检查数据位置
+  check-data-location: func(data: list<u8>) -> string;
+    ; 返回: "wasm-memory" | "native-memory" | "cross-memory"
+
+  ; 迁移数据到最优位置
+  migrate-data: func(data: list<u8>, target-backend: string) -> result<native-buffer, error>;
+    ; target-backend: "wasm" | "native" | "auto"
+
+  ; 建立共享内存访问 (零拷贝)
+  establish-shared-access: func(data: list<u8>) -> result<buffer-view, error>;
+
+  ; ─── Resource 管理 ────────────────────────────────────────
+
+  ; 创建原生资源句柄
+  create-resource: func(resource-type: u32, native-addr: u64) -> result<resource-handle, error>;
+
+  ; 释放资源句柄 (确定性)
+  release-resource: func(handle: resource-handle) -> result<void, error>;
+
+  ; 强制关闭所有资源 (用于进程退出)
+  force-close-all: func() -> result<u32, error>;
+    ; 返回未正确关闭的资源数量
+
+  ; ─── GC 协作 ─────────────────────────────────────────────
+
+  ; 进入原生临界区 (注册 GC 豁免)
+  enter-native-critical: func() -> ();
+
+  ; 退出原生临界区 (协作安全点)
+  exit-native-critical: func() -> ();
+
+  ; 请求 GC 安全点 (由 GC 运行时调用)
+  request-gc-safe-point: func() -> ();
+}
+
+; ════════════════════════════════════════════════════════════════
+; 接口: io-ring-bridge
+; I/O 操作的跨环调用
+; ════════════════════════════════════════════════════════════════
+interface io-ring-bridge {
+
+  use ring-bridge.{error, buffer-view, native-buffer};
+
+  ; ─── 文件操作 ─────────────────────────────────────────────
+
+  read-from-device: func(path: string) -> result<list<u8>, error>;
+
+  write-to-device: func(path: string, data: list<u8>) -> result<void, error>;
+
+  ; ─── 共享内存 I/O ─────────────────────────────────────────
+
+  ; 创建共享内存缓冲区 (可直接被 io_uring 使用)
+  create-shared-buffer: func(size: u32) -> result<native-buffer, error>;
+
+  ; 通过 io_uring 执行异步 I/O
+  io-uring-submit: func(op: u8, fd: u64, buffer-addr: u64, offset: u64, size: u32) -> result<u64, error>;
+    ; op: 0=read, 1=write, 2=pread, 3=pwrite
+    ; 返回: 提交序号
+
+  ; ─── DMA 缓冲区 ───────────────────────────────────────────
+
+  ; 注册 DMA 缓冲区
+  register-dma-buffer: func(phys-addr: u64, length: u32) -> result<buffer-view, error>;
+
+  ; 注销 DMA 缓冲区
+  unregister-dma-buffer: func(view: buffer-view) -> result<void, error>;
+}
+
+; ════════════════════════════════════════════════════════════════
+; 接口: gpu-ring-bridge
+; GPU 计算的跨环调用
+; ════════════════════════════════════════════════════════════════
+interface gpu-ring-bridge {
+
+  use ring-bridge.{error, buffer-view, native-buffer};
+
+  ; ─── GPU 内存管理 ─────────────────────────────────────────
+
+  allocate-gpu-buffer: func(size: u32, flags: u32) -> result<native-buffer, error>;
+    ; flags: 0x01=CPU-accessible, 0x02=DMA-capable
+
+  ; ─── Kernel 执行 ─────────────────────────────────────────
+
+  execute-kernel: func(kernel-handle: u64, buffer: native-buffer, params: list<u32>) -> result<void, error>;
+
+  ; ─── 同步屏障 ─────────────────────────────────────────────
+
+  gpu-sync: func() -> result<void, error>;
+}
+
+; ════════════════════════════════════════════════════════════════
+; 接口: callback-bridge
+; Ring0 → Ring1 回调接口
+; ════════════════════════════════════════════════════════════════
+interface callback-bridge {
+
+  use ring-bridge.{error, resource-handle};
+
+  ; ─── 回调注册 ─────────────────────────────────────────────
+
+  ; 注册鉴权回调
+  register-auth-callback: func(callback: func(token: string) -> bool) -> result<resource-handle, error>;
+
+  ; 注册事件回调
+  register-event-callback: func(event-type: string, callback: func(data: list<u8>) -> result<void, error>) -> result<resource-handle, error>;
+
+  ; ─── 回调触发 (由 Ring0 调用) ────────────────────────────
+
+  ; 触发鉴权回调
+  trigger-auth: func(handle: resource-handle, token: string) -> result<bool, error>;
+
+  ; 触发事件回调
+  trigger-event: func(handle: resource-handle, data: list<u8>) -> result<void, error>;
+
+  ; ─── 回调句柄管理 ─────────────────────────────────────────
+
+  ; 清除所有回调
+  clear-all-callbacks: func() -> result<u32, error>;
+    ; 返回被清除的回调数量
+}
+
+; ════════════════════════════════════════════════════════════════
+; 世界 (World) 定义 - 组合所有接口
+; ════════════════════════════════════════════════════════════════
+world chym-ring-world {
+
+  ; 导入宿主提供的功能
+  import wasi:filesystem@0.2.0;
+  import wasi:io@0.2.0;
+
+  ; 导入 Ring Bridge 核心
+  import ring-bridge;
+
+  ; 导入 I/O Ring Bridge
+  import io-ring-bridge;
+
+  ; 导入 GPU Ring Bridge
+  import gpu-ring-bridge;
+
+  ; 导入回调 Bridge
+  import callback-bridge;
+
+  ; ─── 导出给宿主的功能 ──────────────────────────────────────
+
+  ; 初始化 Ring Bridge
+  export init: func() -> result<void, error>;
+
+  ; 获取统计信息
+  export get-stats: func() -> call-stats;
+
+  ; 执行健康检查
+  export health-check: func() -> bool;
+}
+
+; ════════════════════════════════════════════════════════════════
+; 辅助类型定义
+; ════════════════════════════════════════════════════════════════
+
+record call-stats {
+  total-calls: u64,
+  native-allocations: u64,
+  gc-finalized: u64,
+  active-resources: u32,
+}

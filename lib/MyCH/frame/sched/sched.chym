@@ -1,0 +1,68 @@
+ring0 module mych::frame::sched
+
+import mych::frame
+
+pub struct 进程上下文
+    rsp: u64
+    rip: u64
+    rbp: u64
+    rbx: u64
+    r12: u64
+    r13: u64
+    r14: u64
+    r15: u64
+    通用寄存器: [u64; 8]
+
+pub struct 任务状态段
+    预留: u32
+    rsp0: u64
+    rsp1: u64
+    rsp2: u64
+    ist1: u64
+    ist2: u64
+    ist3: u64
+    ist4: u64
+    ist5: u64
+    ist6: u64
+    ist7: u64
+    预留2: [u8; 15]
+    io_map: u16
+
+pub fn 上下文切换(旧: *进程上下文, 新: *进程上下文)
+    run0 asm
+        push rbp
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        mov [旧 + 8], rsp
+        mov [旧 + 16], rbp
+        mov [旧 + 24], rbx
+        mov [旧 + 32], r12
+        mov [旧 + 40], r13
+        mov [旧 + 48], r14
+        mov [旧 + 56], r15
+        mov rsp, [新 + 8]
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        pop rbp
+        ret
+
+pub fn 创建初始上下文(入口: *fn(), 栈顶: *u8) -> 进程上下文
+    var 上下文 = 进程上下文{}
+    上下文.rsp = 栈顶 as u64
+    上下文.rip = 入口 as u64
+    return 上下文
+
+pub fn 获取当前进程上下文() -> *进程上下文
+    run0 asm
+        mov rax, gs:[0x10]
+        ret
+
+pub fn 设置当前进程上下文(上下文: *进程上下文)
+    run0 asm
+        mov gs:[0x10], rdi

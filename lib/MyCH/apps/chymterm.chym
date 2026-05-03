@@ -1,0 +1,612 @@
+ring1 module mych::apps::chymterm
+
+import mych::shell::chymsh
+
+pub const CHYMTERM_VERSION: str = "2026.3.12"
+pub const CHYMTERM_WIDTH: u32 = 80
+pub const CHYMTERM_HEIGHT: u32 = 24
+pub const CHYMTERM_TITLE: str = "chymTerm - Terminal"
+
+pub struct ChymTerm实例
+    窗口ID: u64
+    标题: str
+    宽度: u32
+    高度: u32
+    Shell实例: chymsh::ChymSh实例
+    显示缓冲区: []终端单元格
+    光标X: u32
+    光标Y: u32
+    前景颜色: u32
+    背景颜色: u32
+    滚动偏移: u32
+    选择开始: (u32, u32)
+    选择结束: (u32, u32)
+    已选择: bool
+    鼠标跟踪: bool
+    内存诊断模式: bool
+    显式控制模式: bool
+    标签页列表: []终端标签页
+    当前标签页: u32
+
+pub struct 终端标签页
+    标题: str
+    会话类型: 会话类型
+    活动: bool
+
+pub enum 会话类型
+    本地Shell
+    SSH会话
+    SFTP传输
+
+pub struct 内存诊断信息
+    总内存: u64
+    已用内存: u64
+    空闲内存: u64
+    堆使用: u64
+    栈使用: u64
+    内存映射: []内存区域
+
+pub struct 内存区域
+    起始地址: u64
+    结束地址: u64
+    大小: u64
+    权限: 内存权限
+    名称: str
+
+pub enum 内存权限
+    只读
+    读写
+    只执行
+    读写执行
+
+pub struct 终端单元格
+    字符: char
+    前景色: u32
+    背景色: u32
+    粗体: bool
+    斜体: bool
+    下划线: bool
+    删除线: bool
+    闪烁: bool
+
+pub struct ANSI转义状态
+    解析中: bool
+    参数: []i32
+    中间字节: []u8
+    命令: u8
+
+pub fn 启动ChymTerm() -> !ChymTerm实例
+    let 窗口 = mych::desktop::compositor::创建窗口(
+        标题 = CHYMTERM_TITLE,
+        宽度 = CHYMTERM_WIDTH * 8,
+        高度 = CHYMTERM_HEIGHT * 16,
+        层级 = 100
+    )
+    let 实例 = ChymTerm实例{
+        窗口ID = 窗口.窗口ID,
+        标题 = CHYMTERM_TITLE,
+        宽度 = CHYMTERM_WIDTH,
+        高度 = CHYMTERM_HEIGHT,
+        Shell实例 = chymsh::启动ChymSh().or_return?,
+        显示缓冲区 = 创建终端缓冲区(CHYMTERM_WIDTH, CHYMTERM_HEIGHT),
+        光标X = 0,
+        光标Y = 0,
+        前景颜色 = 0xC8D0D4,
+        背景颜色 = 0x1E1E2E,
+        滚动偏移 = 0,
+        选择开始 = (0, 0),
+        选择结束 = (0, 0),
+        已选择 = false,
+        鼠标跟踪 = false
+    }
+    实例.显示欢迎信息()
+    return 实例
+
+pub fn ChymTerm主循环(终端: *ChymTerm实例)
+    while true
+        let 事件 = 等待终端事件()
+        match 事件
+            终端事件::键盘(键事件) =>
+                处理终端键盘输入(终端, 键事件)
+            终端事件::鼠标(鼠标事件) =>
+                处理终端鼠标输入(终端, 鼠标事件)
+            终端事件::调整大小(宽, 高) =>
+                终端调整大小(终端, 宽, 高)
+            终端事件::粘贴(文本) =>
+                终端粘贴文本(终端, 文本)
+            终端事件::焦点(获得) =>
+                终端.处理焦点变化(获得)
+            终端事件::重绘 =>
+                渲染终端帧(终端)
+
+fn 处理终端键盘输入(终端: *ChymTerm实例, 事件: 键盘事件)
+    if 事件.控制键
+        match 事件.键码
+            0x43 => 复制选择(终端)  // Ctrl+C
+            0x56 => 粘贴剪贴板(终端)  // Ctrl+V
+            0x51 => 终端退出(终端)  // Ctrl+Q
+            0x53 => 打开搜索(终端)  // Ctrl+S
+            0x4F => 打开文件(终端)  // Ctrl+O
+            0x4C => 清除屏幕(终端)  // Ctrl+L
+            0x50 => 切换分页(终端)  // Ctrl+P
+            0x2B => 放大字体(终端)  // Ctrl++
+            0x2D => 缩小字体(终端)  // Ctrl+-
+            0x30 => 重置字体(终端)  // Ctrl+0
+            0x54 => 新建标签页(终端)  // Ctrl+T
+            0x57 => 关闭窗口(终端)  // Ctrl+W
+            0x52 => 重命名标签(终端)  // Ctrl+R
+            _ => 发送原始控制序列(终端, 事件)
+        return
+    match 事件.键码
+        0x0D | 0x0A => 发送回车(终端)
+        0x08 | 0x7F => 发送退格(终端)
+        0x09 => 发送Tab(终端)
+        0x1B => 发送ESC(终端)
+        0x48 | 0x26 => 发送上箭头(终端)
+        0x50 | 0x28 => 发送下箭头(终端)
+        0x4B | 0x25 => 发送左箭头(终端)
+        0x4D | 0x27 => 发送右箭头(终端)
+        0x2E => 发送Delete(终端)
+        0x24 => 发送Home(终端)
+        0x23 => 发送End(终端)
+        0x21 => 发送PageUp(终端)
+        0x22 => 发送PageDown(终端)
+        0x70 | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 =>
+            发送功能键(终端, 事件.键码)
+        _ =>
+            if 事件.字符 >= 0x20 && 事件.字符 <= 0x7E
+                发送字符(终端, 事件.字符)
+
+fn 处理终端鼠标输入(终端: *ChymTerm实例, 事件: 鼠标事件)
+    if 事件.按下
+        if 事件.按钮 == 0  // 左键
+            if 事件.控制键
+                开始选择(终端, 事件.X, 事件.Y)
+            else
+                设置光标位置(终端, 事件.X, 事件.Y)
+        else if 事件.按钮 == 2  // 右键
+            显示上下文菜单(终端, 事件.X, 事件.Y)
+        else if 事件.按钮 == 1  // 中键
+            粘贴主选择(终端)
+    else if 事件.滚动Y != 0.0
+        if 事件.滚动Y > 0.0
+            终端滚动上(终端)
+        else
+            终端滚动下(终端)
+    else if 事件.移动
+        if 终端.已选择
+            更新选择(终端, 事件.X, 事件.Y)
+
+fn 终端调整大小(终端: *ChymTerm实例, 宽度: u32, 高度: u32)
+    终端.宽度 = 宽度
+    终端.高度 = 高度
+    终端.显示缓冲区 = 创建终端缓冲区(宽度, 高度)
+    终端.光标X = 0
+    终端.光标Y = 0
+    mych::desktop::compositor::调整窗口大小(终端.窗口ID, 宽度 * 8, 高度 * 16)
+    发送SIGWINCH到Shell(终端)
+
+fn 终端粘贴文本(终端: *ChymTerm实例, 文本: str)
+    for 字符 in 文本
+        发送字符(终端, 字符)
+
+fn 渲染终端帧(终端: *ChymTerm实例)
+    let 窗口 = mych::desktop::compositor::查找窗口(终端.窗口ID).or_return
+    var y = 0
+    while y < 终端.高度
+        var x = 0
+        while x < 终端.宽度
+            let 单元格 = 终端.显示缓冲区[y * 终端.宽度 + x]
+            let 像素X = x * 8
+            let 像素Y = y * 16
+            渲染字符(窗口, 像素X, 像素Y, 单元格)
+            x += 1
+        y += 1
+    渲染光标(窗口, 终端.光标X * 8, 终端.光标Y * 16, 终端.前景颜色)
+    更新窗口显示(窗口)
+
+fn 创建终端缓冲区(宽度: u32, 高度: u32) -> []终端单元格
+    var 缓冲区: []终端单元格 = []
+    var i = 0
+    while i < 宽度 * 高度
+        缓冲区.追加(终端单元格{
+            字符 = ' ',
+            前景色 = 0xC8D0D4,
+            背景色 = 0x1E1E2E,
+            粗体 = false,
+            斜体 = false,
+            下划线 = false,
+            删除线 = false,
+            闪烁 = false
+        })
+        i += 1
+    return 缓冲区
+
+fn 发送字符(终端: *ChymTerm实例, 字符: char)
+    chymsh::处理字符输入(终端.Shell实例, 字符)
+    更新终端显示(终端)
+
+fn 更新终端显示(终端: *ChymTerm实例)
+    let 输出 = chymsh::获取Shell输出(终端.Shell实例)
+    for 字符 in 输出
+        处理显示字符(终端, 字符)
+
+fn 处理显示字符(终端: *ChymTerm实例, 字符: char)
+    match 字符
+        '\n' =>
+            终端.光标Y += 1
+            终端.光标X = 0
+            if 终端.光标Y >= 终端.高度
+                滚动显示缓冲区(终端)
+                终端.光标Y = 终端.高度 - 1
+        '\r' =>
+            终端.光标X = 0
+        '\t' =>
+            let 下一个TabStop = (终端.光标X / 8 + 1) * 8
+            var x = 终端.光标X
+            while x < 下一个TabStop && x < 终端.宽度
+                终端.显示缓冲区[终端.光标Y * 终端.宽度 + x].字符 = ' '
+                x += 1
+            终端.光标X = 下一个TabStop
+        '\x07' =>
+            终端响铃()
+        '\x08' =>
+            if 终端.光标X > 0
+                终端.光标X -= 1
+        _ =>
+            if 字符 >= 0x20
+                if 终端.光标X < 终端.宽度
+                    终端.显示缓冲区[终端.光标Y * 终端.宽度 + 终端.光标X].字符 = 字符
+                    终端.显示缓冲区[终端.光标Y * 终端.宽度 + 终端.光标X].前景色 = 终端.前景颜色
+                    终端.显示缓冲区[终端.光标Y * 终端.宽度 + 终端.光标X].背景色 = 终端.背景颜色
+                    终端.光标X += 1
+                    if 终端.光标X >= 终端.宽度
+                        终端.光标X = 0
+                        终端.光标Y += 1
+                        if 终端.光标Y >= 终端.高度
+                            滚动显示缓冲区(终端)
+                            终端.光标Y = 终端.高度 - 1
+
+fn 滚动显示缓冲区(终端: *ChymTerm实例)
+    var y = 0
+    while y < 终端.高度 - 1
+        var x = 0
+        while x < 终端.宽度
+            终端.显示缓冲区[y * 终端.宽度 + x] = 终端.显示缓冲区[(y + 1) * 终端.宽度 + x]
+            x += 1
+        y += 1
+    var x = 0
+    while x < 终端.宽度
+        终端.显示缓冲区[(终端.高度 - 1) * 终端.宽度 + x].字符 = ' '
+        终端.显示缓冲区[(终端.高度 - 1) * 终端.宽度 + x].前景色 = 终端.前景颜色
+        终端.显示缓冲区[(终端.高度 - 1) * 终端.宽度 + x].背景色 = 终端.背景颜色
+        x += 1
+
+fn 渲染字符(窗口: *mych::desktop::compositor::窗口, x: i32, y: i32, 单元格: 终端单元格)
+    let 字体 = 获取终端字体()
+    let 位图 = 字体.获取字符位图(单元格.字符)
+    var py = 0
+    while py < 16
+        var px = 0
+        while px < 8
+            if 位图.像素设置(px, py)
+                设置窗口像素(窗口, x + px, y + py, 单元格.前景色)
+            else
+                设置窗口像素(窗口, x + px, y + py, 单元格.背景色)
+            px += 1
+        py += 1
+
+fn 渲染光标(窗口: *mych::desktop::compositor::窗口, x: i32, y: i32, 颜色: u32)
+    var py = 0
+    while py < 16
+        var px = 0
+        while px < 8
+            设置窗口像素(窗口, x + px, y + py, 颜色)
+            px += 1
+        py += 1
+
+fn 设置窗口像素(窗口: *mych::desktop::compositor::窗口, x: i32, y: i32, 颜色: u32)
+    if x >= 0 && x < 窗口.宽度 as i32 && y >= 0 && y < 窗口.高度 as i32
+        let 偏移 = (y * 窗口.宽度 as i32 + x) * 4
+        窗口.缓冲区[偏移 + 0] = (颜色 >> 16) as u8
+        窗口.缓冲区[偏移 + 1] = (颜色 >> 8) as u8
+        窗口.缓冲区[偏移 + 2] = 颜色 as u8
+        窗口.缓冲区[偏移 + 3] = 0xFF
+
+fn 更新窗口显示(窗口: *mych::desktop::compositor::窗口)
+    mych::desktop::render::提交窗口缓冲区(窗口)
+
+fn 获取终端字体() -> *终端字体
+    return 内置终端字体
+
+fn 终端响铃()
+    mych::service::audio::播放提示音()
+
+fn 终端退出(终端: *ChymTerm实例)
+    mych::desktop::compositor::关闭窗口(终端.窗口ID)
+
+fn 复制选择(终端: *ChymTerm实例)
+    if 终端.已选择
+        let 文本 = 获取选中文本(终端)
+        mych::service::clipboard::设置剪贴板(文本)
+
+fn 粘贴剪贴板(终端: *ChymTerm实例)
+    let 文本 = mych::service::clipboard::获取剪贴板()
+    终端粘贴文本(终端, 文本)
+
+fn 打开搜索(终端: *ChymTerm实例)
+    显示搜索框(终端)
+
+fn 打开文件(终端: *ChymTerm实例)
+    显示文件对话框(终端)
+
+fn 清除屏幕(终端: *ChymTerm实例)
+    终端.显示缓冲区 = 创建终端缓冲区(终端.宽度, 终端.高度)
+    终端.光标X = 0
+    终端.光标Y = 0
+
+fn 切换分页(终端: *ChymTerm实例)
+    终端.已选择 = !终端.已选择
+
+fn 放大字体(终端: *ChymTerm实例)
+    缩放终端字体(终端, 1.1)
+
+fn 缩小字体(终端: *ChymTerm实例)
+    缩放终端字体(终端, 0.9)
+
+fn 重置字体(终端: *ChymTerm实例)
+    重置终端字体大小(终端)
+
+fn 新建标签页(终端: *ChymTerm实例)
+    创建新终端标签(终端)
+
+fn 关闭窗口(终端: *ChymTerm实例)
+    终端退出(终端)
+
+fn 重命名标签(终端: *ChymTerm实例)
+    显示重命名对话框(终端)
+
+fn 开始选择(终端: *ChymTerm实例, X: f32, Y: f32)
+    终端.选择开始 = (X as u32, Y as u32)
+    终端.选择结束 = (X as u32, Y as u32)
+    终端.已选择 = true
+
+fn 更新选择(终端: *ChymTerm实例, X: f32, Y: f32)
+    终端.选择结束 = (X as u32, Y as u32)
+
+fn 设置光标位置(终端: *ChymTerm实例, X: f32, Y: f32)
+    终端.光标X = X as u32
+    终端.光标Y = Y as u32
+
+fn 显示上下文菜单(终端: *ChymTerm实例, X: f32, Y: f32)
+    显示终端右键菜单(终端, X as u32, Y as u32)
+
+fn 粘贴主选择(终端: *ChymTerm实例)
+    let 文本 = mych::service::clipboard::获取主选择()
+    终端粘贴文本(终端, 文本)
+
+fn 终端滚动上(终端: *ChymTerm实例)
+    if 终端.滚动偏移 > 0
+        终端.滚动偏移 -= 1
+        重绘终端(终端)
+
+fn 终端滚动下(终端: *ChymTerm实例)
+    if 终端.滚动偏移 < 终端.高度
+        终端.滚动偏移 += 1
+        重绘终端(终端)
+
+fn 重绘终端(终端: *ChymTerm实例)
+    渲染终端帧(终端)
+
+fn 发送原始控制序列(终端: *ChymTerm实例, 事件: 键盘事件)
+    let 序列 = 构建控制序列(事件)
+    for 字节 in 序列
+        发送字节到Shell(终端, 字节)
+
+fn 发送回车(终端: *ChymTerm实例)
+    发送字节到Shell(终端, 0x0D)
+
+fn 发送退格(终端: *ChymTerm实例)
+    发送字节到Shell(终端, 0x7F)
+
+fn 发送Tab(终端: *ChymTerm实例)
+    发送字节到Shell(终端, 0x09)
+
+fn 发送ESC(终端: *ChymTerm实例)
+    发送字节到Shell(终端, 0x1B)
+
+fn 发送上箭头(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x41])
+
+fn 发送下箭头(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x42])
+
+fn 发送左箭头(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x44])
+
+fn 发送右箭头(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x43])
+
+fn 发送Delete(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x33, 0x7E])
+
+fn 发送Home(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x48])
+
+fn 发送End(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x46])
+
+fn 发送PageUp(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x35, 0x7E])
+
+fn 发送PageDown(终端: *ChymTerm实例)
+    发送字节序列(终端, [0x1B, 0x5B, 0x36, 0x7E])
+
+fn 发送功能键(终端: *ChymTerm实例, 键码: u32)
+    let F编号 = 键码 - 0x70 + 1
+    发送字节序列(终端, [0x1B, 0x5B, 0x31 + F编号 as u8, 0x7E])
+
+fn 发送字节到Shell(终端: *ChymTerm实例, 字节: u8)
+    chymsh::发送原始字节(终端.Shell实例, 字节)
+
+fn 发送字节序列(终端: *ChymTerm实例, 序列: []u8)
+    for 字节 in 序列
+        发送字节到Shell(终端, 字节)
+
+fn 构建控制序列(事件: 键盘事件) -> []u8
+    return [事件.键码 as u8]
+
+fn 发送SIGWINCH到Shell(终端: *ChymTerm实例)
+    chymsh::发送信号(终端.Shell实例, "SIGWINCH")
+
+fn 获取选中文本(终端: *ChymTerm实例) -> str
+    var 文本 = ""
+    var y = 终端.选择开始.1
+    while y <= 终端.选择结束.1
+        var x = 0
+        if y == 终端.选择开始.1
+            x = 终端.选择开始.0
+        let 结束X = if y == 终端.选择结束.1 then 终端.选择结束.0 else 终端.宽度
+        while x < 结束X
+            文本 += 终端.显示缓冲区[y * 终端.宽度 + x].字符
+            x += 1
+        y += 1
+    return 文本
+
+fn 处理焦点变化(终端: *ChymTerm实例, 获得: bool)
+    if 获得
+        终端.显示光标()
+    else
+        终端.隐藏光标()
+
+fn 显示光标(终端: *ChymTerm实例)
+    终端.光标闪烁 = true
+
+fn 隐藏光标(终端: *ChymTerm实例)
+    终端.光标闪烁 = false
+
+fn 等待终端事件() -> 终端事件
+    return mych::desktop::compositor::等待事件()
+
+fn 显示欢迎信息(终端: *ChymTerm实例)
+    let 欢迎文本 = "chymTerm {}\r\nType 'exit' to quit.\r\n".format(CHYMTERM_VERSION)
+    for 字符 in 欢迎文本
+        处理显示字符(终端, 字符)
+
+pub enum 终端事件
+    键盘(键盘事件)
+    鼠标(鼠标事件)
+    调整大小(u32, u32)
+    粘贴(str)
+    焦点(bool)
+    重绘
+
+pub struct 键盘事件
+    键码: u32
+    字符: char
+    控制键: bool
+    Alt键: bool
+    Shift键: bool
+
+pub struct 鼠标事件
+    X: f32
+    Y: f32
+    按钮: u32
+    按下: bool
+    滚动X: f32
+    滚动Y: f32
+    控制键: bool
+    移动: bool
+
+pub struct 终端字体
+    大小: u32
+    名称: str
+    行高: u32
+    字符宽度: u32
+
+    fn 获取字符位图(self, 字符: char) -> 字符位图
+        return 内置字体位图[字符]
+
+    fn 缩放(self, 因子: f32)
+        self.大小 = (self.大小 as f32 * 因子) as u32
+        self.行高 = self.大小 + 2
+        self.字符宽度 = self.大小 / 2
+
+struct 字符位图
+    数据: [16]u8
+    宽度: u32
+    高度: u32
+
+    fn 像素设置(self, x: u32, y: u32) -> bool
+        if y >= self.高度 || x >= 8
+            return false
+        let 字节 = self.数据[y]
+        return (字节 & (1 << (7 - x))) != 0
+
+var 内置终端字体: 终端字体 = 终端字体{
+    大小 = 14,
+    名称 = "monospace",
+    行高 = 16,
+    字符宽度 = 8
+}
+
+var 内置字体位图: [256]字符位图 = [字符位图{ 数据 = [0; 16], 宽度 = 8, 高度 = 16 }; 256]
+
+impl ChymTerm实例
+    fn 显示欢迎信息(self)
+        let 欢迎文本 = "chymTerm {}\r\n".format(CHYMTERM_VERSION)
+        for 字符 in 欢迎文本
+            处理显示字符(&self, 字符)
+
+    fn 处理焦点变化(self, 获得: bool)
+        if 获得
+            self.光标闪烁 = true
+        else
+            self.光标闪烁 = false
+
+    fn 显示光标(self)
+        self.光标闪烁 = true
+
+    fn 隐藏光标(self)
+        self.光标闪烁 = false
+
+    fn 光标闪烁: bool = false
+
+fn 缩放终端字体(终端: *ChymTerm实例, 因子: f32)
+    终端.内置终端字体.缩放(因子)
+
+fn 重置终端字体大小(终端: *ChymTerm实例)
+    终端.内置终端字体.大小 = 14
+    终端.内置终端字体.行高 = 16
+    终端.内置终端字体.字符宽度 = 8
+
+fn 创建新终端标签(终端: *ChymTerm实例)
+    let 新终端 = 启动ChymTerm().or_return
+    mych::desktop::compositor::添加窗口(新终端.窗口ID)
+
+fn 显示搜索框(终端: *ChymTerm实例)
+    终端.搜索框可见 = true
+
+fn 显示文件对话框(终端: *ChymTerm实例)
+    终端.文件对话框可见 = true
+
+fn 显示终端右键菜单(终端: *ChymTerm实例, X: u32, Y: u32)
+    终端.上下文菜单.X = X
+    终端.上下文菜单.Y = Y
+    终端.上下文菜单.可见 = true
+
+fn 显示重命名对话框(终端: *ChymTerm实例)
+    终端.重命名对话框可见 = true
+
+impl ChymTerm实例
+    var 搜索框可见: bool = false
+    var 文件对话框可见: bool = false
+    var 重命名对话框可见: bool = false
+    var 内置终端字体: 终端字体 = 终端字体{ 大小 = 14, 名称 = "monospace", 行高 = 16, 字符宽度 = 8 }
+
+    struct 上下文菜单位置
+        X: u32
+        Y: u32
+        可见: bool
+
+    var 上下文菜单: 上下文菜单位置 = 上下文菜单位置{ X = 0, Y = 0, 可见 = false }

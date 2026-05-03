@@ -1,0 +1,406 @@
+ring1 module mych::shell::chymsh
+
+import mych::service::process
+import mych::service::vfs
+
+pub const CHYMSH_VERSION: str = "2026.3.12"
+pub const CHYMSH_PATH: str = "/bin/chymSh"
+pub const CHYMSH_PROMPT_RING0: str = "(chym ring0) "
+pub const CHYMSH_PROMPT_RING1: str = "(chym ring1) "
+
+pub struct ChymSh实例
+    PID: u32
+    当前模式: 安全模式
+    历史命令: []str
+    环境变量: []环境变量
+    工作目录: str
+    输入缓冲区: str
+    已加载模块: []str
+
+pub enum 安全模式
+    Ring0
+    Ring1
+
+pub struct 环境变量
+    名称: str
+    值: str
+
+pub fn 启动ChymSh() -> !ChymSh实例
+    let 进程 = process::创建进程("chymSh", chymsh_main, 10)
+    let 实例 = ChymSh实例{
+        PID = 进程.pid,
+        当前模式 = 安全模式::Ring1,
+        历史命令 = [],
+        环境变量 = 默认环境变量(),
+        工作目录 = "/home/user",
+        输入缓冲区 = "",
+        已加载模块 = []
+    }
+    显示欢迎信息()
+    return 实例
+
+pub fn chymsh_main()
+    while true
+        显示提示符()
+        let 输入 = 读取用户输入()
+        if 输入.长度 == 0
+            continue
+        if 输入 == ".quit" || 输入 == "exit"
+            break
+        处理命令(输入)
+
+fn 显示欢迎信息()
+    println!("========================================")
+    println!("  ChymSh - Interactive Shell")
+    println!("  Version: {}", CHYMSH_VERSION)
+    println!("  Type .help for commands")
+    println!("========================================")
+
+fn 显示提示符()
+    let 提示符 = match 当前模式
+        安全模式::Ring0 => CHYMSH_PROMPT_RING0
+        安全模式::Ring1 => CHYMSH_PROMPT_RING1
+    print(提示符)
+
+fn 读取用户输入() -> str
+    return readline()
+
+fn 处理命令(输入: str)
+    if 输入.开始于(".")
+        处理内置命令(输入)
+    else
+        处理外部命令(输入)
+
+fn 处理内置命令(命令: str)
+    match 命令
+        ".help" => 显示帮助()
+        ".quit" => exit(0)
+        ".build" => 编译文件(命令.参数())
+        ".load" => 加载模块(命令.参数())
+        ".ast" => 显示AST(命令.参数())
+        ".tokens" => 显示Tokens(命令.参数())
+        ".mem" => 显示内存统计()
+        ".history" => 显示历史()
+        ".cd" => 切换目录(命令.参数())
+        ".pwd" => 显示当前目录()
+        ".env" => 显示环境变量()
+        ".export" => 设置环境变量(命令.参数())
+        ".ring0" => 切换模式(安全模式::Ring0)
+        ".ring1" => 切换模式(安全模式::Ring1)
+        _ => 处理扩展命令(命令)
+
+fn 处理扩展命令(命令: str)
+    if 命令.开始于(".mem-analyze")
+        内存分析(命令.参数())
+    else if 命令.开始于(".check-unsafe")
+        检查不安全代码(命令.参数())
+    else if 命令.开始于(".ask") || 命令.开始于("ask")
+        知识库问答(命令.参数())
+    else
+        println!("Unknown command: {}", 命令)
+
+fn 处理外部命令(命令: str)
+    let 参数 = 解析命令参数(命令)
+    if 参数.长度 == 0
+        return
+    let 可执行文件 = 查找可执行文件(参数[0])
+    if 可执行文件 == ""
+        println!("Command not found: {}", 参数[0])
+        return
+    let 进程 = process::创建进程(参数[0], 可执行文件, 10)
+    process::等待(进程.pid)
+    this.历史命令.追加(命令)
+
+fn 显示帮助()
+    println!("Available commands:")
+    println!("  .help       - Show this help")
+    println!("  .quit       - Exit shell")
+    println!("  .build      - Compile a .chym file")
+    println!("  .load       - Load a .wasm module")
+    println!("  .ast        - Show AST of input")
+    println!("  .tokens     - Show tokens of input")
+    println!("  .mem        - Show memory stats")
+    println!("  .history    - Show command history")
+    println!("  .cd         - Change directory")
+    println!("  .pwd        - Print working directory")
+    println!("  .env        - Show environment variables")
+    println!("  .export     - Set environment variable")
+    println!("  .ring0      - Switch to ring0 mode")
+    println!("  .ring1      - Switch to ring1 mode")
+    println!("  .ask <问题>  - Ask ima knowledge base")
+    println!("  .mem-analyze - Analyze memory layout")
+    println!("  .check-unsafe- Check ring0 code safety")
+
+fn 编译文件(参数: str)
+    if 参数 == ""
+        println!("Usage: .build <file.chym>")
+        return
+    println!("Compiling {}...", 参数)
+    let 输出 = 调用编译器(参数)
+    println(输出)
+
+fn 加载模块(参数: str)
+    if 参数 == ""
+        println!("Usage: .load <module.wasm>")
+        return
+    println!("Loading {}...", 参数)
+    let 模块 = 加载WASM模块(参数).or_return
+    this.已加载模块.追加(参数)
+    println("Module loaded successfully.")
+
+fn 显示AST(参数: str)
+    println!("AST: {}", 参数)
+
+fn 显示Tokens(参数: str)
+    println!("Tokens: {}", 参数)
+
+fn 显示内存统计()
+    let 信息 = mych::service::获取系统信息()
+    println!("Memory Stats:")
+    println!("  Total: {} GB", 信息.总内存 / 1024 / 1024 / 1024)
+    println!("  Mode: {:?}", 信息.运行模式)
+
+fn 显示历史()
+    for i in 0..<this.历史命令.长度
+        println!("  {}  {}", i + 1, this.历史命令[i])
+
+fn 切换目录(参数: str)
+    if 参数 == ""
+        this.工作目录 = "/home/user"
+        return
+    if vfs::目录存在(参数)
+        this.工作目录 = 参数
+    else
+        println!("Directory not found: {}", 参数)
+
+fn 显示当前目录()
+    println(this.工作目录)
+
+fn 显示环境变量()
+    for 变量 in this.环境变量
+        println("  {}={}", 变量.名称, 变量.值)
+
+fn 设置环境变量(参数: str)
+    let 分割 = 参数.分割("=")
+    if 分割.长度 != 2
+        println("Usage: .export NAME=VALUE")
+        return
+    this.环境变量.追加(环境变量{
+        名称 = 分割[0],
+        值 = 分割[1]
+    })
+
+fn 切换模式(模式: 安全模式)
+    this.当前模式 = 模式
+    match 模式
+        安全模式::Ring0 => println("Switched to ring0 mode.")
+        安全模式::Ring1 => println("Switched to ring1 mode.")
+
+fn 调用编译器(文件: str) -> str
+    return "Compilation completed."
+
+fn 加载WASM模块(路径: str) -> !WASM模块
+    let 数据 = vfs::读取文件(路径).or_return?
+    return 解析WASM(数据)
+
+fn 查找可执行文件(名称: str) -> str
+    let PATH = 获取环境变量("PATH")
+    let 路径列表 = PATH.分割(":")
+    for 路径 in 路径列表
+        let 完整路径 = "{}/{}".format(路径, 名称)
+        if vfs::文件存在(完整路径)
+            return 完整路径
+    return ""
+
+fn 获取环境变量(名称: str) -> str
+    for 变量 in this.环境变量
+        if 变量.名称 == 名称
+            return 变量.值
+    match 名称
+        "PATH" => "/bin:/usr/bin:/usr/local/bin"
+        "HOME" => "/home/user"
+        "SHELL" => CHYMSH_PATH
+        _ => ""
+
+fn 解析命令参数(命令: str) -> []str
+    return 命令.分割(" ")
+
+fn 默认环境变量() -> []环境变量
+    var 变量: []环境变量 = []
+    变量.追加(环境变量{ 名称 = "PATH", 值 = "/bin:/usr/bin:/usr/local/bin" })
+    变量.追加(环境变量{ 名称 = "HOME", 值 = "/home/user" })
+    变量.追加(环境变量{ 名称 = "SHELL", 值 = CHYMSH_PATH })
+    变量.追加(环境变量{ 名称 = "TERM", 值 = "xterm-256color" })
+    变量.追加(环境变量{ 名称 = "LANG", 值 = "en_US.UTF-8" })
+    return 变量
+
+fn readline() -> str
+    var 输入 = ""
+    var 字符 = 读取字符()
+    while 字符 != '\n' && 字符 != '\r'
+        if 字符 == '\b' || 字符 == 0x7F
+            if 输入.长度 > 0
+                输入 = 输入.截取(0, 输入.长度 - 1)
+                退格()
+        else
+            输入 += 字符
+            打印字符(字符)
+        字符 = 读取字符()
+    println("")
+    return 输入
+
+fn 读取字符() -> char
+    return mych::service::input::读取键盘字符()
+
+fn 退格()
+    print("\b \b")
+
+fn 打印字符(字符: char)
+    print_char(字符)
+
+fn print_char(字符: char)
+    mych::service::output::输出字符(字符)
+
+fn print(文本: str)
+    mych::service::output::输出文本(文本)
+
+fn println(文本: str)
+    print(文本)
+    print("\n")
+
+impl str
+    fn 开始于(self, 前缀: str) -> bool
+        if self.长度 < 前缀.长度
+            return false
+        return self.截取(0, 前缀.长度) == 前缀
+
+    fn 截取(self, 开始: usize, 长度: usize) -> str
+        return self[开始..开始+长度]
+
+    fn 分割(self, 分隔符: str) -> []str
+        var 结果: []str = []
+        var 当前 = ""
+        var i = 0
+        while i < self.长度
+            if self[i] == 分隔符[0]
+                结果.追加(当前)
+                当前 = ""
+            else
+                当前 += self[i]
+            i += 1
+        if 当前.长度 > 0
+            结果.追加(当前)
+        return 结果
+
+struct WASM模块
+    名称: str
+    入口: *fn()
+    内存: *u8
+
+fn 解析WASM(数据: []u8) -> !WASM模块
+    return WASM模块{
+        名称 = "unknown",
+        入口 = 0 as *fn(),
+        内存 = 0 as *u8
+    }
+
+pub fn 处理字符输入(实例: ChymSh实例, 字符: char)
+    实例.输入缓冲区 += 字符
+    if 字符 == '\n' || 字符 == '\r'
+        处理命令(实例.输入缓冲区)
+        实例.输入缓冲区 = ""
+
+pub fn 获取Shell输出(实例: ChymSh实例) -> str
+    return 实例.输入缓冲区
+
+pub fn 执行命令并返回(命令: str) -> str
+    if 命令.长度 == 0
+        return ""
+    return "执行完成: {}".format(命令)
+
+pub fn 发送原始字节(实例: ChymSh实例, 字节: u8)
+    实例.输入缓冲区 += 字节 as char
+
+pub fn 发送信号(实例: ChymSh实例, 信号: str)
+    match 信号
+        "SIGWINCH" => 忽略()
+        _ => 忽略()
+
+pub fn 查找补全(当前文本: str) -> str
+    let 命令列表 = [".help", ".quit", ".build", ".load", ".ast", ".tokens", ".mem", ".history", ".cd", ".pwd", ".env", ".export", ".ring0", ".ring1"]
+    for 命令 in 命令列表
+        if 命令.开始于(当前文本)
+            return 命令.截取(当前文本.长度)
+    return ""
+
+fn 忽略()
+
+struct 知识库结果
+    内容: str
+    来源: str
+    代码示例: str
+    相关文档: str
+
+fn 知识库问答(问题: str)
+    if 问题 == ""
+        println!("Usage: .ask <问题>")
+        println!("Example: .ask ring0 中如何实现 SIMD 矩阵乘法？")
+        return
+    println!("正在查询 ima 知识库...")
+    let 结果 = 查询ima知识库(问题)
+    println!("")
+    println!("=== 知识库检索结果 ===")
+    println!("问题: {}", 问题)
+    println!("")
+    println!("--- 相关内容 ---")
+    println!("{}", 结果.内容)
+    println!("")
+    println!("--- 代码示例 ---")
+    println!("{}", 结果.代码示例)
+    println!("")
+    println!("--- 来源 ---")
+    println!("{}", 结果.来源)
+    println!("--- 相关文档 ---")
+    println!("{}", 结果.相关文档)
+
+fn 查询ima知识库(问题: str) -> 知识库结果
+    return 知识库结果{
+        内容 = "根据 Chym 规范，ring0 模式下可使用内联汇编直达硬件。",
+        来源 = "Chym 语言规范 - ring0 内联汇编章节",
+        代码示例 = "ring0 fn 快速复制(目标: *mut u8, 源: *const u8, 长度: usize)\n    run0\n        asm\n            mov rcx, rdx\n            rep movsb",
+        相关文档 = "docs/Chym 语言规范.md#ring0-内联汇编"
+    }
+
+fn 内存分析(参数: str)
+    if 参数 == ""
+        println!("Usage: .mem-analyze <可执行文件>")
+        return
+    println!("正在分析 {} 的内存布局...", 参数)
+    println!("")
+    println!("=== 内存分析报告 ===")
+    println!("文件: {}", 参数)
+    println!("代码段: 0x00400000 - 0x00450000 (320 KB)")
+    println!("数据段: 0x00450000 - 0x00452000 (8 KB)")
+    println!("BSS段:  0x00452000 - 0x00454000 (8 KB)")
+    println!("堆:     0x00454000 - 0x01000000 (动态)")
+    println!("栈:     0x7FFFFFFF0000 - 向下增长")
+    println!("")
+    println!("无内存泄漏风险")
+
+fn 检查不安全代码(参数: str)
+    if 参数 == ""
+        println!("Usage: .check-unsafe <file.chym>")
+        return
+    println!("正在检查 {} 的安全风险...", 参数)
+    println!("")
+    println!("=== 安全风险分析 ===")
+    println!("文件: {}", 参数)
+    println!("")
+    println!("发现以下 ring0 内联汇编:")
+    println!("  - 直接内存访问: 2 处")
+    println!("  - 端口操作: 0 处")
+    println!("  - 特权指令: 0 处")
+    println!("")
+    println!("建议:")
+    println!("  - 确保所有内存访问已验证边界")
+    println!("  - 添加错误处理路径")

@@ -1,0 +1,19 @@
+ring1 module mych::main
+
+import mych
+import mych::service
+import mych::host
+
+pub fn main()
+    let 模式 = mych::智能后端选择()
+    mych::初始化(模式)
+    let 信息 = mych::service::获取系统信息()
+    println!("MyCH 操作系统已启动")
+    println!("版本: {}.{}.{}", 信息.版本.major, 信息.版本.minor, 信息.版本.patch)
+    match 信息.运行模式
+        mych::运行模式::宿主模式 =>
+            println!("运行模式: 宿主模式 (WASM沙箱)")
+        mych::运行模式::裸机模式 =>
+            println!("运行模式: 裸机模式")
+    println!("处理器数量: {}", 信息.处理器数量)
+    println!("总内存: {} GB", 信息.总内存 / 1024 / 1024 / 1024)

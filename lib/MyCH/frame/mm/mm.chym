@@ -1,0 +1,76 @@
+ring0 module mych::frame::mm
+
+import mych::frame
+
+pub soa 物理页描述符
+    页号: u64
+    引用计数: u32
+    状态: 页状态
+
+pub enum 页状态
+    空闲
+    已分配
+    保留
+
+pub struct 二层基数树映射
+    根: **物理页描述符
+
+pub fn 分配物理页() -> *u8
+    run0 asm
+        mov rax, cr3
+        mov rbx, [rax]
+        mov rcx, [rbx + 8]
+        cmp rcx, 0
+        je 分配失败
+        dec rcx
+        mov [rbx + 8], rcx
+        shl rcx, 12
+        add rcx, 0xFFFF800000000000
+        jmp 分配完成
+    分配失败:
+        xor rax, rax
+    分配完成:
+        ret
+
+pub fn 释放物理页(地址: *u8)
+    run0 asm
+        mov rcx, [地址]
+        shr rcx, 12
+        mov rdx, cr3
+        mov rdx, [rdx]
+        mov rdx, [rdx + 8]
+        inc rdx
+        mov [rdx + 8], rdx
+
+pub fn 映射页表(虚拟地址: u64, 物理地址: u64, 权限: 页权限)
+    run0 asm
+        mov rax, [虚拟地址]
+        shr rax, 39
+        and rax, 0x1FF
+        mov rdx, cr3
+        mov rdx, [rdx]
+        mov rbx, [rdx + rax * 8]
+        test rbx, 1
+        jnz 页已存在
+        mov rdi, 分配物理页()
+        or rdi, 0x07
+        mov [rdx + rax * 8], rdi
+    页已存在:
+        mov rax, [虚拟地址]
+        shr rax, 30
+        and rax, 0x1FF
+        mov rdx, [rdx]
+        mov rdx, [rdx + rax * 8]
+        mov rax, [虚拟地址]
+        shr rax, 21
+        and rax, 0x1FF
+        mov [rdx + rax * 8], 物理地址
+        or [rdx + rax * 8], 权限
+
+pub fn 获取物理页大小() -> u64
+    return 4096
+
+pub fn 获取总物理内存() -> u64
+    run0 asm
+        mov rax, [物理内存总量]
+        ret

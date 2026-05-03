@@ -1,0 +1,9 @@
+format PE64
+
+entry main
+
+section '.text' code readable executable
+
+main:
+    mov rax,42
+    ret

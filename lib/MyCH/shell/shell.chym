@@ -1,0 +1,23 @@
+ring1 module mych::shell
+
+import mych::shell::chymsh
+
+pub fn 初始化Shell系统() -> !void
+    chymsh::启动ChymSh().or_return?
+
+pub fn 创建Shell实例() -> !chymsh::ChymSh实例
+    return chymsh::启动ChymSh()
+
+pub fn 设置默认Shell(路径: str)
+    mych::shell::chymsh::CHYMSH_PATH = 路径
+
+pub fn 获取默认Shell路径() -> str
+    return mych::shell::chymsh::CHYMSH_PATH
+
+pub fn 执行Shell命令(命令: str) -> !u32
+    let 实例 = chymsh::启动ChymSh().or_return?
+    处理单条命令(实例, 命令)
+
+fn 处理单条命令(实例: chymsh::ChymSh实例, 命令: str)
+    if 命令.长度 > 0
+        chymsh::处理命令(命令)

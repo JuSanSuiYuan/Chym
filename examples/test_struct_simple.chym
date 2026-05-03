@@ -1,0 +1,23 @@
+struct Point {
+    x: i32
+    y: i32
+}
+
+fn main() {
+    puts("=== struct basic ===");
+    var p = Point {x: 10, y: 20};
+    print_int(p.x);
+    puts("");
+    print_int(p.y);
+    puts("");
+
+    puts("=== struct field assign ===");
+    p.x = 99;
+    p.y = 88;
+    print_int(p.x);
+    puts("");
+    print_int(p.y);
+    puts("");
+
+    puts("done");
+}

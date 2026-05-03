@@ -1,0 +1,22 @@
+fn test_var() {
+  var count = 0;
+  puts("count initial = ");
+  print_int(count);
+  puts("");
+
+  count = 5;
+  puts("count after = 5: ");
+  print_int(count);
+  puts("");
+
+  if count > 3 {
+    puts("count > 3");
+  } else {
+    puts("count <= 3");
+  }
+}
+
+fn main() {
+  test_var();
+  puts("test done");
+}

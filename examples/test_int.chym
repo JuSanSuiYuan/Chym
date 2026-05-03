@@ -1,0 +1,8 @@
+fn test_int() {
+  print_int(42);
+  puts("");
+}
+
+fn main() {
+  test_int();
+}

@@ -1,0 +1,13 @@
+fn test_if() {
+  let x = 10;
+  if x > 5 {
+    puts("x > 5");
+  } else {
+    puts("x <= 5");
+  }
+}
+
+fn main() {
+  test_if();
+  puts("done");
+}

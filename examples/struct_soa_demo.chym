@@ -1,0 +1,48 @@
+struct Point {
+    x: i32
+    y: i32
+}
+
+soa Entity {
+    hp: i32
+    level: i32
+}
+
+fn main() {
+    puts("=== struct test ===");
+    var p = Point {x: 10, y: 20};
+    print_int(p.x);
+    puts("");
+    print_int(p.y);
+    puts("");
+
+    p.x = 99;
+    p.y = 88;
+    puts("after assign:");
+    print_int(p.x);
+    puts("");
+    print_int(p.y);
+    puts("");
+
+    puts("=== soa test ===");
+    var e = Entity {};
+    e.hp = [100, 200, 150];
+    e.level = [1, 5, 3];
+
+    puts("e.hp[0] = ");
+    print_int(e.hp[0]);
+    puts("");
+    puts("e.hp[2] = ");
+    print_int(e.hp[2]);
+    puts("");
+    puts("e.level[1] = ");
+    print_int(e.level[1]);
+    puts("");
+
+    e.hp[1] = 999;
+    puts("after modify e.hp[1] = ");
+    print_int(e.hp[1]);
+    puts("");
+
+    puts("all done");
+}

@@ -1,0 +1,256 @@
+ring1 module mych::service::registry::transaction
+
+import mych::service::registry::registry_main
+
+pub enum TransactionStatus
+    InProgress
+    Committed
+    RolledBack
+    Failed
+
+pub struct Transaction
+    id: u64
+    description: str
+    operations: []Operation
+    rollback_snapshot: Map(str, RegistryEntry)
+    status: TransactionStatus
+    created_at: u64
+    committed_at: u64
+
+pub struct Operation
+    op_type: OperationType
+    path: str
+    value: []u8
+    schema_id: u64
+    previous_value: []u8
+    previous_schema_id: u64
+
+pub enum OperationType
+    Write
+    Remove
+    WriteMeta
+
+pub struct TransactionResult
+    success: bool
+    transaction_id: u64
+    operations_applied: u32
+    error_message: str
+
+var transaction_id_counter: u64 = 1
+
+pub fn begin(desc: str, snapshot: Map(str, RegistryEntry)) -> Transaction
+    let tx = Transaction{
+        id = transaction_id_counter,
+        description = desc,
+        operations = []Operation{},
+        rollback_snapshot = snapshot.copy(),
+        status = TransactionStatus::InProgress,
+        created_at = get_timestamp(),
+        committed_at = 0
+    }
+    transaction_id_counter += 1
+    return tx
+
+pub fn commit(tx: *Transaction) -> !void
+    if tx.status != TransactionStatus::InProgress
+        return 错误("事务不在进行中状态")
+    for op in tx.operations
+        match op.op_type
+            OperationType::Write => apply_write(op)
+            OperationType::Remove => apply_remove(op)
+            OperationType::WriteMeta => apply_write_meta(op)
+    tx.status = TransactionStatus::Committed
+    tx.committed_at = get_timestamp()
+    persist_transaction_log(tx)
+
+pub fn rollback(tx: *Transaction) -> void
+    if tx.status != TransactionStatus::InProgress
+        return
+    registry_main::restore_snapshot(tx.rollback_snapshot)
+    tx.status = TransactionStatus::RolledBack
+
+pub fn add_operation(tx: *Transaction, op: Operation)
+    tx.operations.push(op)
+
+pub fn prepare(tx: *Transaction) -> bool
+    for op in tx.operations
+        if not validate_operation(op)
+            return false
+    return true
+
+pub fn is_valid(tx: *Transaction) -> bool
+    return tx.status == TransactionStatus::InProgress
+
+pub fn get_status(tx: *Transaction) -> TransactionStatus
+    return tx.status
+
+pub fn get_operation_count(tx: *Transaction) -> u32
+    return tx.operations.length as u32
+
+pub fn describe(tx: *Transaction) -> str
+    return "Transaction {tx.id}: {tx.description} ({tx.operations.length} ops, {tx.status})"
+
+pub fn apply_write(op: Operation) -> void
+    registry_main::write(op.path, op.value, op.schema_id)
+
+pub fn apply_remove(op: Operation) -> void
+    registry_main::remove(op.path)
+
+pub fn apply_write_meta(op: Operation) -> void
+    registry_main::write(op.path, op.value, op.schema_id)
+
+pub fn validate_operation(op: Operation) -> bool
+    match op.op_type
+        OperationType::Write => return op.path.length > 0 and op.schema_id > 0
+        OperationType::Remove => return op.path.length > 0
+        OperationType::WriteMeta => return op.path.length > 0
+    return false
+
+pub fn create_write_op(path: str, value: []u8, schema_id: u64, prev_value: []u8, prev_schema: u64) -> Operation
+    return Operation{
+        op_type = OperationType::Write,
+        path = path,
+        value = value,
+        schema_id = schema_id,
+        previous_value = prev_value,
+        previous_schema_id = prev_schema
+    }
+
+pub fn create_remove_op(path: str, prev_value: []u8, prev_schema: u64) -> Operation
+    return Operation{
+        op_type = OperationType::Remove,
+        path = path,
+        value = [],
+        schema_id = 0,
+        previous_value = prev_value,
+        previous_schema_id = prev_schema
+    }
+
+pub fn create_write_meta_op(path: str, value: []u8, schema_id: u64) -> Operation
+    return Operation{
+        op_type = OperationType::WriteMeta,
+        path = path,
+        value = value,
+        schema_id = schema_id,
+        previous_value = [],
+        previous_schema_id = 0
+    }
+
+pub fn transaction_log_path(tx_id: u64) -> str
+    return "/var/log/transactions/tx_{tx_id}.log"
+
+pub fn persist_transaction_log(tx: *Transaction) -> void
+
+pub fn load_transaction_log(tx_id: u64) -> !Transaction
+    return Transaction{}
+
+pub fn list_pending_transactions() -> []u64
+    return []u64{}
+
+pub fn cleanup_completed_transactions(before: u64) -> u32
+    return 0
+
+pub struct AtomicCounter
+    value: u64
+    lock: SpinLock
+
+pub struct SpinLock
+    locked: bool
+
+pub fn atomic_increment(counter: *AtomicCounter) -> u64
+    spin_lock(&counter.lock)
+    counter.value += 1
+    let result = counter.value
+    spin_unlock(&counter.lock)
+    return result
+
+pub fn atomic_decrement(counter: *AtomicCounter) -> u64
+    spin_lock(&counter.lock)
+    counter.value -= 1
+    let result = counter.value
+    spin_unlock(&counter.lock)
+    return result
+
+pub fn atomic_compare_and_swap(counter: *AtomicCounter, expected: u64, desired: u64) -> bool
+    spin_lock(&counter.lock)
+    if counter.value == expected
+        counter.value = desired
+        spin_unlock(&counter.lock)
+        return true
+    spin_unlock(&counter.lock)
+    return false
+
+fn spin_lock(lock: *SpinLock)
+    while lock.locked
+        pause()
+    lock.locked = true
+
+fn spin_unlock(lock: *SpinLock)
+    lock.locked = false
+
+fn pause()
+    run0 asm
+        pause
+        ret
+
+fn get_timestamp() -> u64
+    return frame::get_timestamp()
+
+pub fn begin_nested(parent: *Transaction, desc: str) -> !Transaction
+    if parent.status != TransactionStatus::InProgress
+        return 错误("父事务不在进行中")
+    return begin("{parent.description} -> {desc}", parent.rollback_snapshot)
+
+pub fn commit_nested(child: *Transaction, parent: *Transaction) -> !void
+    if child.status != TransactionStatus::Committed
+        return 错误("子事务未提交")
+    for op in child.operations
+        parent.operations.push(op)
+
+pub fn rollback_nested(child: *Transaction, parent: *Transaction) -> void
+    rollback(child)
+
+pub fn checkpoint(tx: *Transaction) -> u64
+    return tx.operations.length as u64
+
+pub fn rollback_to_checkpoint(tx: *Transaction, checkpoint: u64)
+    let current_count = tx.operations.length as u64
+    if checkpoint < current_count
+        tx.operations = tx.operations[0..checkpoint]
+
+pub fn merge_transactions(tx1: *Transaction, tx2: *Transaction) -> Transaction
+    let merged = begin("Merged: {tx1.description} + {tx2.description}", tx1.rollback_snapshot)
+    for op in tx1.operations
+        merged.operations.push(op)
+    for op in tx2.operations
+        merged.operations.push(op)
+    return merged
+
+pub fn split_transaction(tx: *Transaction, at: u32) -> !Transaction
+    if at >= tx.operations.length
+        return 错误("分割点超出范围")
+    let second = begin("Split from {tx.id}", tx.rollback_snapshot)
+    for i in at..tx.operations.length
+        second.operations.push(tx.operations[i])
+    return second
+
+pub fn replay_operations(ops: []Operation) -> void
+    for op in ops
+        match op.op_type
+            OperationType::Write => apply_write(op)
+            OperationType::Remove => apply_remove(op)
+            OperationType::WriteMeta => apply_write_meta(op)
+
+pub fn get_transaction_stats() -> TransactionStats
+    return TransactionStats{
+        total_created = transaction_id_counter - 1,
+        pending = 0,
+        committed = 0,
+        rolled_back = 0
+    }
+
+pub struct TransactionStats
+    total_created: u64
+    pending: u64
+    committed: u64
+    rolled_back: u64

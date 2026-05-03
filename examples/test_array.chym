@@ -1,0 +1,8 @@
+fn test_array() {
+  let arr = [1];
+  print_int(arr[0]);
+}
+
+fn main() {
+  test_array();
+}

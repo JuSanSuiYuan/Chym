@@ -1,0 +1,58 @@
+ring1 module 异步演示
+
+import 异步
+
+async fn 获取用户(用户ID: u64) -> !用户
+    await 异步::sleep(100)
+    return ok(用户 { id=用户ID, name="用户" + string(用户ID) })
+
+async fn 获取用户帖子(用户ID: u64) -> ![]帖子
+    await 异步::sleep(50)
+    var 帖子列表 = []帖子{}
+    for i in 0..5
+        帖子列表.添加(帖子 { id=u64(i), 用户ID=用户ID, 内容="帖子内容" + string(i) })
+    return ok(帖子列表)
+
+async fn 并行演示() -> !void
+    let 用户任务 = spawn 获取用户(1)
+    let 帖子任务 = spawn 获取用户帖子(1)
+
+    let 用户 = await 用户任务
+    let 帖子 = await 帖子任务
+
+    println!("用户: {}", 用户.name)
+    println!("帖子数量: {}", 帖子.length)
+
+    return ok(())
+
+async fn 超时演示() -> !string
+    let 结果 = await timeout(spawn 获取用户(1), 1000)
+    return 结果
+
+fn main() !void
+    println!("开始异步演示...")
+
+    let 结果 = await 并行演示()
+    if 结果 == ok(())
+        println!("并行演示完成")
+    else
+        println!("并行演示失败")
+
+    let 超时结果 = await 超时演示()
+    match 超时结果
+        ok(值)
+            println!("获取成功: {}", 值.name)
+        err(错误)
+            println!("获取失败: {}", 错误)
+
+    println!("异步演示完成")
+    return
+
+struct 用户
+    var id: u64
+    var name: str
+
+struct 帖子
+    var id: u64
+    var 用户ID: u64
+    var 内容: str

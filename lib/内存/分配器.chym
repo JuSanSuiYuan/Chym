@@ -1,0 +1,41 @@
+ring1 module 内存
+
+fn 默认分配器() -> *内存分配器
+    return ok(内存分配器 { .类型 = 分配器类型::默认 })
+
+fn 分配(分配器: *内存分配器, 大小: usize) -> !*u8
+    let 指针 = chym_runtime_malloc(大小)
+    if 指针 == nil
+        return err(错误::内存不足)
+    return ok(指针)
+
+fn 释放(分配器: *内存分配器, 指针: *u8)
+    if 指针 != nil
+        chym_runtime_free(指针)
+
+fn 重新分配(分配器: *内存分配器, 指针: *u8, 新大小: usize) -> !*u8
+    if 新大小 == 0
+        if 指针 != nil
+            释放(分配器, 指针)
+        return ok(nil)
+    let 新指针 = chym_runtime_realloc(指针, 新大小)
+    if 新指针 == nil
+        return err(错误::内存不足)
+    return ok(新指针)
+
+struct 内存分配器
+    var 类型: 分配器类型
+    var 已分配: usize
+    var 最大分配: usize
+
+enum 分配器类型
+    默认
+    池式
+    区域式
+    引用计数
+
+enum 错误
+    内存不足
+    分配失败
+    释放失败
+    双重释放

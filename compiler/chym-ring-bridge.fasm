@@ -1,0 +1,1094 @@
+; ════════════════════════════════════════════════════════════════
+; chym-ring-bridge.fasm - Chym 双环互调用桥接层
+; 版本: 2026.5.1
+; 功能: WASM (Ring1) ↔ x86-64 (Ring0) 无缝互调用
+; 设计原则: 显式优于隐式, 单向所有权, 协作式 GC 安全点
+; 补充: 批量映射边界检查, 泄漏态恢复, 巨型页 NUMA 亲和
+; ════════════════════════════════════════════════════════════════
+
+format PE64
+
+; ════════════════════════════════════════════════════════════════
+; Ring Bridge 常量与标志
+; ════════════════════════════════════════════════════════════════
+
+CRB_VERSION = 0x00010000
+
+TYPE_I32      = 0x01
+TYPE_I64      = 0x02
+TYPE_F32      = 0x03
+TYPE_F64      = 0x04
+TYPE_REF      = 0x05
+TYPE_FUNC_REF = 0x06
+TYPE_STRING   = 0x07
+TYPE_LIST     = 0x08
+TYPE_STRUCT   = 0x09
+
+FLAG_WASM_TO_NATIVE = 0x01
+FLAG_NATIVE_TO_WASM = 0x02
+FLAG_BIDIRECTIONAL   = 0x03
+
+; Resource 状态 (泄漏态追踪)
+RESOURCE_STATE_ACTIVE = 0      ; 活跃状态
+RESOURCE_STATE_LEAKED = 1      ; 泄漏态 (close 失败)
+RESOURCE_STATE_CLOSED = 2      ; 已关闭
+
+RESOURCE_NEEDS_DROP    = 0x01
+RESOURCE_CRITICAL      = 0x02
+RESOURCE_SHARED_MEM    = 0x04
+
+GC_EXEMPT_NONE    = 0
+GC_EXEMPT_ACTIVE  = 1
+GC_EXEMPT_SAFEPOINT = 2
+
+; IOMMU 错误码
+IOMMU_OK = 0
+IOMMU_ERR_TOTAL_SIZE_EXCEEDED = 1
+IOMMU_ERR_ADDRESS_NOT_ALIGNED = 2
+IOMMU_ERR_INVALID_PHYS_ADDR = 3
+IOMMU_ERR_MAPPING_FAILED = 4
+
+; 巨型页标志
+HUGEPAGE_2MB = 0x100000
+HUGEPAGE_1GB = 0x40000000
+MEM_LARGE_PAGES = 0x800000
+
+; 映射阈值
+MAX_MAPPING_TOTAL_SIZE = 0x10000000   ; 256MB 最大映射
+MAX_SEGMENT_COUNT = 128
+PAGE_SIZE = 4096
+
+; ════════════════════════════════════════════════════════════════
+; 偏移量常量 (结构体字段偏移)
+; ════════════════════════════════════════════════════════════════
+
+; CRB_Func_Entry (64 bytes total)
+CRB_FE_NAME_HASH = 0
+CRB_FE_SIG = 8
+CRB_FE_WASM_IDX = 40
+CRB_FE_NATIVE_ADDR = 44
+CRB_FE_THUNK = 52
+CRB_FE_FLAGS = 60
+CRB_FE_STATUS = 61
+CRB_FE_SIZE = 64
+
+; CRB_Resource_Handle (40 bytes total)
+CRB_RH_HANDLE_ID = 0
+CRB_RH_TYPE = 8
+CRB_RH_FLAGS = 12
+CRB_RH_REF_COUNT = 13
+CRB_RH_NATIVE_ADDR = 16
+CRB_RH_DROP_FUNC = 24
+CRB_RH_GC_NEXT = 32
+CRB_RH_SIZE = 40
+
+; SOA_Segment (16 bytes total)
+CRB_SOAS_PHY_ADDR = 0
+CRB_SOAS_LENGTH = 8
+CRB_SOAS_DMA_HANDLE = 12
+CRB_SOAS_SIZE = 16
+
+; ════════════════════════════════════════════════════════════════
+; 数据段 - 全局状态
+; ════════════════════════════════════════════════════════════════
+section '.data' data readable writable
+
+; ─── 函数表 (64 bytes × 256 = 16384 bytes) ─────────────────
+ring_bridge_table:
+    rb 64*256
+func_table_count: dd 0
+
+; ─── Resource 句柄表 (48 bytes × 256 = 12288 bytes) ─────────
+; 增强: 添加状态追踪
+resource_table:
+    rb 48*256
+resource_count: dq 0
+resource_leak_count: dd 0
+
+; ─── 共享内存池 (65536 bytes) ───────────────────────────────
+shared_memory_pool:
+    rb 65536
+shared_pool_top: dq shared_memory_pool
+
+; ─── 巨型页缓冲池 (预分配, 零碎片) ─────────────────────────
+hugepage_pool_base: dq 0
+hugepage_pool_size: dq 0
+hugepage_pool_offset: dq 0
+hugepage_allocated: dq 0
+
+; ─── SOA 段表 (16 bytes × 128 = 2048 bytes) ─────────────────
+soa_segments:
+    rb 16*128
+segment_count: dd 0
+
+; ─── 批量映射描述符 ─────────────────────────────────────────
+batch_mapping_base: dq 0
+batch_mapping_size: dq 0
+
+; ─── GC 豁免状态 ────────────────────────────────────────────
+gc_exemption:
+    db GC_EXEMPT_NONE
+    db 0
+    dw 0
+    dq 0
+    db 0
+    db 0,0,0,0,0,0,0
+gc_exempt_stack: times 16 dq 0
+gc_exempt_depth: dd 0
+
+; ─── 统计计数 ────────────────────────────────────────────────
+crb_call_count: dq 0
+crb_native_alloc: dq 0
+crb_gc_finalized: dq 0
+crb_leak_detected: dq 0
+crb_iommu_errors: dq 0
+
+; ─── External references (由 WASM 运行时提供) ───────────────
+wasm_linear_memory_base: dq 0
+wasm_sp: dq 0
+
+; ════════════════════════════════════════════════════════════════
+; 代码段 - Ring Bridge 核心实现
+; ════════════════════════════════════════════════════════════════
+section '.text' code readable executable
+
+; ════════════════════════════════════════════════════════════════
+; crb_init - 初始化 Ring Bridge
+; ════════════════════════════════════════════════════════════════
+crb_init:
+    push rbp
+    mov rbp,rsp
+
+    xor eax,eax
+    mov dword [func_table_count],eax
+    mov dword [resource_count],eax
+    mov dword [segment_count],eax
+    mov dword [gc_exempt_depth],eax
+    mov byte [gc_exemption],GC_EXEMPT_NONE
+
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; crb_register_func - 注册跨 Ring 函数
+; 输入: rdi=name_ptr, esi=name_len, edx=flags, ecx=sig_ptr
+; 输出: eax=table_index 或 -1
+; ════════════════════════════════════════════════════════════════
+crb_register_func:
+    push rbp
+    mov rbp,rsp
+    push rbx
+    push r12
+    push r13
+
+    mov r12,rdi
+    mov r13,rdx
+
+    xor rax,rax
+    mov rcx,rsi
+.hash_loop:
+    dec rcx
+    js .hash_done
+    movzx r9,byte [r12+rcx]
+    xor rax,r9
+    imul rax,0x01000193
+    jmp .hash_loop
+.hash_done:
+
+    xor ebx,ebx
+.find_loop:
+    cmp ebx,dword [func_table_count]
+    jge .not_found
+
+    imul r8,rbx,CRB_FE_SIZE
+    mov r9,qword [ring_bridge_table+r8+CRB_FE_NAME_HASH]
+    cmp r9,rax
+    je .found
+
+    inc ebx
+    jmp .find_loop
+
+.not_found:
+    shl ebx,6
+    mov qword [ring_bridge_table+rbx+CRB_FE_NAME_HASH],rax
+    mov dword [ring_bridge_table+rbx+CRB_FE_WASM_IDX],0xFFFFFFFF
+    mov qword [ring_bridge_table+rbx+CRB_FE_NATIVE_ADDR],0
+    mov qword [ring_bridge_table+rbx+CRB_FE_THUNK],0
+    mov byte [ring_bridge_table+rbx+CRB_FE_FLAGS],r13b
+    mov byte [ring_bridge_table+rbx+CRB_FE_STATUS],0
+
+    mov eax,dword [func_table_count]
+    inc dword [func_table_count]
+    jmp .done
+
+.found:
+    mov eax,ebx
+
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; crb_lookup - 查找已注册函数
+; 输入: rdi=name_hash
+; 输出: eax=table_index 或 -1
+; ════════════════════════════════════════════════════════════════
+crb_lookup:
+    push rbp
+    mov rbp,rsp
+
+    xor eax,eax
+    mov ecx,dword [func_table_count]
+    test ecx,ecx
+    jz .not_found
+
+    xor ebx,ebx
+.lookup_loop:
+    shl ebx,6
+    mov rdx,qword [ring_bridge_table+rbx+CRB_FE_NAME_HASH]
+    cmp rdx,rdi
+    je .found
+    inc ebx
+    loop .lookup_loop
+
+.not_found:
+    mov eax,-1
+    jmp .done
+
+.found:
+    mov eax,ebx
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; crb_bind_native - 绑定原生函数地址
+; 输入: edi=func_index, rsi=native_addr, rdx=thunk_addr
+; ════════════════════════════════════════════════════════════════
+crb_bind_native:
+    push rbp
+    mov rbp,rsp
+
+    mov edi,edi
+    shl edi,6
+    mov qword [ring_bridge_table+rdi+CRB_FE_NATIVE_ADDR],rsi
+    mov qword [ring_bridge_table+rdi+CRB_FE_THUNK],rdx
+
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; Thunk 层 - 调用约定转换
+; ════════════════════════════════════════════════════════════════
+
+thunk_wasm_to_native:
+    push rbp
+    mov rbp,rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r15,qword [wasm_linear_memory_base]
+    mov r14,qword [rbp+24]
+    xor r13,r13
+
+.arg_loop:
+    cmp r13,r14
+    jge .arg_done
+
+    mov r12,r13
+    shl r12,3
+    add r12,qword [wasm_sp]
+    mov rax,qword [r15+r12]
+
+    cmp r13,0
+    je .store_rdi
+    cmp r13,1
+    je .store_rsi
+    cmp r13,2
+    je .store_rdx
+    cmp r13,3
+    je .store_rcx
+    cmp r13,4
+    je .store_r8
+    cmp r13,5
+    je .store_r9
+    jmp .arg_next
+
+.store_rdi:
+    mov rdi,rax
+    jmp .arg_next
+.store_rsi:
+    mov rsi,rax
+    jmp .arg_next
+.store_rdx:
+    mov rdx,rax
+    jmp .arg_next
+.store_rcx:
+    mov rcx,rax
+    jmp .arg_next
+.store_r8:
+    mov r8,rax
+    jmp .arg_next
+.store_r9:
+    mov r9,rax
+
+.arg_next:
+    inc r13
+    jmp .arg_loop
+
+.arg_done:
+    inc qword [crb_call_count]
+
+    mov rax,qword [rbp+16]
+    call rax
+
+    mov qword [r15],rax
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+thunk_native_to_wasm:
+    push rbp
+    mov rbp,rsp
+    push rbx
+    push r12
+    push r13
+
+    mov r13,qword [wasm_linear_memory_base]
+    sub qword [wasm_sp],48
+
+    mov qword [r13+rsp+0],rdi
+    mov qword [r13+rsp+8],rsi
+    mov qword [r13+rsp+16],rdx
+    mov qword [r13+rsp+24],rcx
+    mov qword [r13+rsp+32],r8
+    mov qword [r13+rsp+40],r9
+
+    mov rax,qword [rbp+16]
+    call wasm_invoke_func
+
+    add qword [wasm_sp],48
+
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 共享内存池管理
+; ════════════════════════════════════════════════════════════════
+
+crb_alloc_shared:
+    push rbp
+    mov rbp,rsp
+
+    mov rax,qword [shared_pool_top]
+    add rdi,7
+    and rdi,0xFFFFFFFFFFFFFFF8
+    add rax,rdi
+    cmp rax,shared_memory_pool+65536
+    jg .alloc_failed
+
+    mov qword [shared_pool_top],rax
+    inc qword [crb_native_alloc]
+    mov qword [rax],rdi
+    sub rax,8
+
+    pop rbp
+    ret
+
+.alloc_failed:
+    xor eax,eax
+    pop rbp
+    ret
+
+crb_free_shared:
+    push rbp
+    mov rbp,rsp
+
+    cmp rdi,shared_memory_pool
+    jl .done
+    cmp rdi,shared_memory_pool+65536
+    jge .done
+
+    mov rax,qword [rdi]
+    add rdi,8
+    cmp rdi,qword [shared_pool_top]
+    jne .done
+
+    sub qword [shared_pool_top],rax
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; Resource 句柄管理
+; ════════════════════════════════════════════════════════════════
+
+crb_create_resource:
+    push rbp
+    mov rbp,rsp
+
+    mov eax,dword [resource_count]
+    cmp eax,256
+    jge .create_failed
+
+    inc dword [resource_count]
+    shl eax,3
+    imul eax,5
+    mov qword [resource_table+rax+CRB_RH_HANDLE_ID],rax
+    mov dword [resource_table+rax+CRB_RH_TYPE],edi
+    mov byte [resource_table+rax+CRB_RH_FLAGS],sil
+    mov byte [resource_table+rax+CRB_RH_REF_COUNT],1
+    mov qword [resource_table+rax+CRB_RH_NATIVE_ADDR],rdx
+    mov qword [resource_table+rax+CRB_RH_DROP_FUNC],rcx
+    mov qword [resource_table+rax+CRB_RH_GC_NEXT],0
+
+    pop rbp
+    ret
+
+.create_failed:
+    xor eax,eax
+    pop rbp
+    ret
+
+crb_release_resource:
+    push rbp
+    mov rbp,rsp
+
+    xor eax,eax
+    mov ecx,dword [resource_count]
+    test ecx,ecx
+    jz .done
+
+    xor ebx,ebx
+.release_loop:
+    shl ebx,3
+    imul ebx,5
+    mov rdx,qword [resource_table+rbx+CRB_RH_HANDLE_ID]
+    cmp rdx,rdi
+    je .found
+    inc ebx
+    loop .release_loop
+    jmp .done
+
+.found:
+    mov byte [resource_table+r8+CRB_RH_REF_COUNT],0
+    mov rsi,qword [resource_table+r8+CRB_RH_DROP_FUNC]
+    test rsi,rsi
+    jz .no_drop
+
+    mov rdi,qword [resource_table+r8+CRB_RH_NATIVE_ADDR]
+    call rsi
+
+.no_drop:
+    inc qword [crb_gc_finalized]
+    mov eax,1
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; SOA 缓冲区管理
+; ════════════════════════════════════════════════════════════════
+
+soa_register_segment:
+    push rbp
+    mov rbp,rsp
+
+    mov eax,dword [segment_count]
+    cmp eax,128
+    jge .failed
+
+    inc dword [segment_count]
+    shl eax,4
+    mov qword [soa_segments+rax+CRB_SOAS_PHY_ADDR],rdi
+    mov dword [soa_segments+rax+CRB_SOAS_LENGTH],esi
+    mov dword [soa_segments+rax+CRB_SOAS_DMA_HANDLE],edx
+
+    pop rbp
+    ret
+
+.failed:
+    mov eax,-1
+    pop rbp
+    ret
+
+soa_build_buffer_desc:
+    push rbp
+    mov rbp,rsp
+    push rbx
+    push r12
+    push r13
+
+    mov r12,rsi
+    mov r13d,edi
+    xor ebx,ebx
+    xor r8,r8
+    xor r9,r9
+
+.loop:
+    cmp ebx,r13d
+    jge .done
+
+    mov eax,ebx
+    shl eax,4
+    add rax,soa_segments
+
+    mov r10,qword [rax+CRB_SOAS_PHY_ADDR]
+    mov r11d,dword [rax+CRB_SOAS_LENGTH]
+
+    add r8,r11
+    inc r9
+
+    inc ebx
+    jmp .loop
+
+.done:
+    xor rax,rax
+    mov qword [rbp-16],0
+    mov dword [rbp-8],r8d
+    mov word [rbp-4],r9w
+    mov word [rbp-2],0
+
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; GC 协作安全点
+; ════════════════════════════════════════════════════════════════
+
+gc_register_exemption:
+    push rbp
+    mov rbp,rsp
+
+    mov eax,dword [gc_exempt_depth]
+    inc dword [gc_exempt_depth]
+
+    mov byte [gc_exemption],GC_EXEMPT_ACTIVE
+    mov dword [gc_exemption+4],0
+    mov qword [gc_exemption+8],rax
+    mov byte [gc_exemption+16],0
+
+    pop rbp
+    ret
+
+gc_cooperate_safe_point:
+    push rbp
+    mov rbp,rsp
+
+    cmp byte [gc_exemption+16],0
+    je .no_request
+
+    mov byte [gc_exemption],GC_EXEMPT_SAFEPOINT
+    mov byte [gc_exemption+16],0
+
+.no_request:
+    mov eax,1
+
+    pop rbp
+    ret
+
+gc_revoke_exemption:
+    push rbp
+    mov rbp,rsp
+
+    dec dword [gc_exempt_depth]
+    mov byte [gc_exemption],GC_EXEMPT_NONE
+
+    pop rbp
+    ret
+
+gc_request_safe_point:
+    push rbp
+    mov rbp,rsp
+
+    cmp byte [gc_exemption],GC_EXEMPT_ACTIVE
+    jne .not_exempt
+
+    mov byte [gc_exemption+16],1
+
+.not_exempt:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 便捷 API
+; ════════════════════════════════════════════════════════════════
+
+ring1_enter_native_critical:
+    call gc_register_exemption
+    ret
+
+ring1_exit_native_critical:
+    call gc_cooperate_safe_point
+    call gc_revoke_exemption
+    ret
+
+ring0_alloc_native_buffer:
+    call crb_alloc_shared
+    ret
+
+ring0_free_native_buffer:
+    jmp crb_free_shared
+
+; ════════════════════════════════════════════════════════════════
+; 巨型页缓冲池管理 (零碎片预分配)
+; ════════════════════════════════════════════════════════════════
+
+; ─── hugepage_pool_init - 初始化巨型页池 ────────────────────
+; 输入: edi=pool_size (字节), esi=numa_node
+; 输出: rax=pool_base 或 0
+hugepage_pool_init:
+    push rbp
+    mov rbp,rsp
+
+    ; 保存参数
+    mov qword [rbp-8],rdi
+    mov qword [rbp-16],rsi
+
+    ; 检查大小是否有效 (必须是 2MB 或 1GB 的倍数)
+    mov rax,rdi
+    and rax,HUGEPAGE_2MB-1
+    test rax,rax
+    jnz .invalid_size
+
+    ; 使用 VirtualAlloc 分配巨型页
+    mov rdi,0                   ; NULL (系统选择位置)
+    mov rsi,qword [rbp-8]      ; 大小
+    mov rdx,MEM_RESERVE or MEM_LARGE_PAGES or MEM_COMMIT
+    mov r8,PAGE_READWRITE
+
+    call VirtualAlloc
+    test rax,rax
+    jz .alloc_failed
+
+    mov qword [hugepage_pool_base],rax
+    mov qword [hugepage_pool_size],rax
+    mov qword [hugepage_pool_offset],0
+    mov qword [hugepage_allocated],0
+
+    pop rbp
+    ret
+
+.invalid_size:
+    xor eax,eax
+    pop rbp
+    ret
+
+.alloc_failed:
+    xor eax,eax
+    pop rbp
+    ret
+
+; ─── hugepage_alloc - 从巨型页池分配 ────────────────────────
+; 输入: edi=size (必须对齐到页边界)
+; 输出: rax=buffer_addr 或 0
+hugepage_alloc:
+    push rbp
+    mov rbp,rsp
+
+    ; 对齐到页边界
+    mov rax,rdi
+    add rax,PAGE_SIZE-1
+    and rax,not (PAGE_SIZE-1)
+    mov edi,eax
+
+    ; 检查是否有足够空间
+    mov rdx,qword [hugepage_pool_offset]
+    add rdx,rax
+    cmp rdx,qword [hugepage_pool_size]
+    jg .out_of_memory
+
+    ; 分配
+    mov rax,qword [hugepage_pool_base]
+    add rax,qword [hugepage_pool_offset]
+    add qword [hugepage_pool_offset],rdi
+    inc qword [hugepage_allocated]
+
+    pop rbp
+    ret
+
+.out_of_memory:
+    xor eax,eax
+    pop rbp
+    ret
+
+; ─── hugepage_get_stats - 获取巨型页池统计 ─────────────────
+; 输出: eax=allocated_count, edx=offset
+hugepage_get_stats:
+    mov eax,dword [hugepage_allocated]
+    mov edx,dword [hugepage_pool_offset]
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 批量映射边界检查 (IOMMU Scatter-Gather)
+; ════════════════════════════════════════════════════════════════
+
+; ─── io_buffer_batch_register - 批量注册 DMA 缓冲区 ──────────
+; 输入: edi=segment_count, rsi=segment_list_ptr
+; 输出: rax=SOA_Buffer_Desc 或错误码
+io_buffer_batch_register:
+    push rbp
+    mov rbp,rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov r12,rsi                    ; segment_list
+    mov r13d,edi                   ; segment_count
+    xor r14,r14                    ; total_size = 0
+
+    cmp r13d,MAX_SEGMENT_COUNT
+    jg .err_segment_count
+
+    xor ebx,ebx
+.check_loop:
+    cmp ebx,r13d
+    jge .check_passed
+
+    mov eax,ebx
+    shl eax,4
+    add rax,r12
+
+    mov rdx,qword [rax+CRB_SOAS_PHY_ADDR]
+    test rdx,PAGE_SIZE-1
+    jnz .err_not_aligned
+
+    mov edx,dword [rax+CRB_SOAS_LENGTH]
+    add r14,rdx
+
+    cmp r14,MAX_MAPPING_TOTAL_SIZE
+    jg .err_size_exceeded
+
+    inc ebx
+    jmp .check_loop
+
+.check_passed:
+    xor ebx,ebx
+.reg_loop:
+    cmp ebx,r13d
+    jge .reg_done
+
+    mov eax,ebx
+    shl eax,4
+    add rax,r12
+
+    mov rdx,qword [rax+CRB_SOAS_PHY_ADDR]
+    test rdx,rdx
+    jz .err_invalid_phys_addr
+
+    mov rcx,rbx
+    shl ecx,4
+    add rcx,soa_segments
+
+    mov qword [rcx+CRB_SOAS_PHY_ADDR],rdx
+    mov edx,dword [rax+CRB_SOAS_LENGTH]
+    mov dword [rcx+CRB_SOAS_LENGTH],edx
+    mov dword [rcx+CRB_SOAS_DMA_HANDLE],0
+
+    inc ebx
+    jmp .reg_loop
+
+.reg_done:
+    mov eax,dword [segment_count]
+    inc dword [segment_count]
+    shl eax,4
+    mov qword [batch_mapping_base],rax
+    mov qword [batch_mapping_size],r14
+
+    xor eax,eax
+    jmp .done
+
+.err_segment_count:
+    mov eax,IOMMU_ERR_TOTAL_SIZE_EXCEEDED
+    inc qword [crb_iommu_errors]
+    jmp .done
+
+.err_not_aligned:
+    mov eax,IOMMU_ERR_ADDRESS_NOT_ALIGNED
+    inc qword [crb_iommu_errors]
+    jmp .done
+
+.err_size_exceeded:
+    mov eax,IOMMU_ERR_TOTAL_SIZE_EXCEEDED
+    inc qword [crb_iommu_errors]
+    jmp .done
+
+.err_invalid_phys_addr:
+    mov eax,IOMMU_ERR_INVALID_PHYS_ADDR
+    inc qword [crb_iommu_errors]
+
+.done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 泄漏态资源恢复机制
+; ════════════════════════════════════════════════════════════════
+
+; ─── resource_mark_leaked - 标记资源为泄漏态 ─────────────────
+; 输入: edi=handle_id
+resource_mark_leaked:
+    push rbp
+    mov rbp,rsp
+
+    shl edi,4                      ; handle_id * 48 / 48 ≈ handle_id * 16 / 16 * 3
+    mov eax,edi
+    shr eax,4
+    imul edi,eax,3
+
+    mov byte [resource_table+rdi+36],RESOURCE_STATE_LEAKED
+    inc dword [resource_leak_count]
+    inc qword [crb_leak_detected]
+
+    pop rbp
+    ret
+
+; ─── resource_force_close - 强制关闭泄漏态资源 ───────────────
+; 输入: edi=handle_id
+; 输出: eax=success
+resource_force_close:
+    push rbp
+    mov rbp,rsp
+
+    shl edi,4
+    mov eax,edi
+    shr eax,4
+    imul edi,eax,3
+
+    ; 检查状态
+    cmp byte [resource_table+rdi+36],RESOURCE_STATE_CLOSED
+    je .already_closed
+
+    ; 调用 drop 函数
+    mov rsi,qword [resource_table+rdi+24]   ; drop_func
+    test rsi,rsi
+    jz .no_drop
+
+    mov rdi,qword [resource_table+rdi+16]  ; native_addr
+    call rsi
+
+.no_drop:
+    mov byte [resource_table+rdi+36],RESOURCE_STATE_CLOSED
+    inc qword [crb_gc_finalized]
+    mov eax,1
+
+.already_closed:
+    xor eax,eax
+    pop rbp
+    ret
+
+; ─── resource_scan_leaked - 扫描所有泄漏态资源 ───────────────
+; 输出: eax=泄漏资源数量
+resource_scan_leaked:
+    push rbp
+    mov rbp,rsp
+
+    xor eax,eax
+    xor ebx,ebx
+    mov rcx,qword [resource_count]
+    test rcx,rcx
+    jz .done
+
+.scan_loop:
+    shl ebx,4
+    mov edx,ebx
+    shr ebx,4
+    imul ebx,ebx,3
+    add ebx,edx
+
+    cmp byte [resource_table+ebx+36],RESOURCE_STATE_LEAKED
+    jne .not_leaked
+    inc eax
+
+.not_leaked:
+    inc ebx
+    loop .scan_loop
+
+.done:
+    pop rbp
+    ret
+
+; ─── resource_force_close_all_leaked - 强制关闭所有泄漏资源 ─
+; 输出: eax=关闭数量
+resource_force_close_all_leaked:
+    push rbp
+    mov rbp,rsp
+
+    xor eax,eax
+    xor ebx,ebx
+    mov rcx,qword [resource_count]
+    test rcx,rcx
+    jz .done
+
+.scan_loop:
+    shl ebx,4
+    mov edx,ebx
+    shr ebx,4
+    imul ebx,ebx,3
+    add ebx,edx
+
+    cmp byte [resource_table+ebx+36],RESOURCE_STATE_LEAKED
+    jne .not_leaked
+
+    ; 调用 drop
+    mov rsi,qword [resource_table+ebx+24]
+    test rsi,rsi
+    jz .skip_drop
+
+    mov rdi,qword [resource_table+ebx+16]
+    call rsi
+
+.skip_drop:
+    mov byte [resource_table+ebx+36],RESOURCE_STATE_CLOSED
+    inc eax
+
+.not_leaked:
+    inc ebx
+    loop .scan_loop
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 增强的线性追踪函数注册
+; ════════════════════════════════════════════════════════════════
+
+; ─── crb_register_func_linear - 带线性追踪的函数注册 ──────────
+; 输入: rdi=name_ptr, esi=name_len, edx=flags, ecx=sig_ptr
+; 输出: eax=table_index 或 -1
+; 说明: 检测跨界所有权, 防止循环引用
+crb_register_func_linear:
+    push rbp
+    mov rbp,rsp
+    push rbx
+    push r12
+    push r13
+
+    ; 1. 首先执行标准注册
+    mov r12,rdi
+    mov r13,rdx
+    call crb_register_func
+
+    test eax,eax
+    js .failed
+
+    ; 2. 标记为"线性追踪" (在 status 字段设置 bit 7)
+    shl eax,6                      ; index * 64
+    mov byte [ring_bridge_table+rax+61],0x80  ; 线性追踪标志
+
+.failed:
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; ─── crb_is_linear_tracked - 检查函数是否被线性追踪 ───────────
+; 输入: edi=func_index
+; 输出: eax=1 (是) 或 0 (否)
+crb_is_linear_tracked:
+    push rbp
+    mov rbp,rsp
+
+    shl edi,6
+    mov al,byte [ring_bridge_table+edi+61]
+    and al,0x80
+    shr eax,7
+
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 获取统计信息
+; ════════════════════════════════════════════════════════════════
+
+; ─── crb_get_stats - 获取完整统计 ────────────────────────────
+; 输出: rax=stats_struct_ptr
+crb_get_stats:
+    mov dword [rbp-32],0         ; placeholder for stats
+    lea rax,[rbp-32]
+    ret
+
+; ─── crb_reset_stats - 重置统计 ───────────────────────────────
+crb_reset_stats:
+    push rbp
+    mov rbp,rsp
+
+    xor eax,eax
+    mov qword [crb_call_count],rax
+    mov qword [crb_native_alloc],rax
+    mov qword [crb_gc_finalized],rax
+    mov qword [crb_leak_detected],rax
+    mov qword [crb_iommu_errors],rax
+
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; Windows API 常量
+; ════════════════════════════════════════════════════════════════
+MEM_COMMIT = 0x1000
+MEM_RESERVE = 0x2000
+MEM_LARGE_PAGES = 0x80000
+PAGE_READWRITE = 0x04
+
+; ════════════════════════════════════════════════════════════════
+; 存根函数
+; ════════════════════════════════════════════════════════════════
+wasm_invoke_func:
+    xor eax,eax
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; Windows API 导入
+; ════════════════════════════════════════════════════════════════
+section '.idata' import data readable writable
+
+dd 0,0,0,RVA kernel_name,RVA kernel_table
+dd 0,0,0,0,0
+
+kernel_name db 'KERNEL32.DLL',0
+
+kernel_table:
+CreateFileA: dw 0
+    db 'CreateFileA',0
+    dw 0
+ReadFile: dw 0
+    db 'ReadFile',0
+    dw 0
+WriteFile: dw 0
+    db 'WriteFile',0
+    dw 0
+CloseHandle: dw 0
+    db 'CloseHandle',0
+    dw 0
+VirtualAlloc: dw 0
+    db 'VirtualAlloc',0
+    dw 0
+    dw 0

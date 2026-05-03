@@ -1,0 +1,14 @@
+fn good() {
+    let x = 10
+    print_int(x)
+}
+
+fn broken() {
+    let y = 5
+    print_int(y)
+}
+
+fn last() {
+    let z = 99
+    print_int(z)
+}

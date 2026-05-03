@@ -1,0 +1,15 @@
+ring1 module SIMD Demo
+
+import simd
+
+ring0 fn matmul_avx2(A: *const f32, B: *const f32, C: *mut f32, N: usize)
+    asm
+        vmovaps ymm0, [rdi]
+        vmovaps ymm1, [rsi]
+        vmulps ymm2, ymm0, ymm1
+        vmovaps [rdx], ymm2
+
+fn main() !void
+    if env::has_avx()
+        println!("AVX available")
+    return

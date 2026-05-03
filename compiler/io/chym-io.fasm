@@ -1,0 +1,679 @@
+; ════════════════════════════════════════════════════════════════
+; chym-io.fasm - Chym 异步 I/O 子系统
+; 版本: 2026.5.1
+; 设计理念: io_uring Ring Buffer + Plan 9 简洁性
+; ════════════════════════════════════════════════════════════════
+; ════════════════════════════════════════════════════════════════
+;
+; Chym I/O 设计原则:
+;
+; 1. Ring Buffer 结构 (参考 io_uring)
+;    - 单提交队列 (SQ) + 单完成队列 (CQ)
+;    - mmap 风格的用户空间/内核共享
+;    - 零拷贝操作
+;
+; 2. Plan 9 风格的简洁 API
+;    - read(fd, buf, len) → 同步读取
+;    - write(fd, buf, len) → 同步写入
+;    - open(path, flags) → 打开文件
+;    - close(fd) → 关闭文件
+;    - async_read/async_write → 异步版本
+;
+; 3. 两种工作模式
+;    - 同步模式: 简单场景，直接系统调用
+;    - 异步模式: 复杂场景，使用 Ring Buffer
+;
+; ════════════════════════════════════════════════════════════════
+
+format PE64
+
+entry chym_io_entry
+
+; ════════════════════════════════════════════════════════════════
+; I/O 常量定义
+; ════════════════════════════════════════════════════════════════
+
+; 文件打开标志
+O_RDONLY = 0
+O_WRONLY = 1
+O_RDWR = 2
+O_CREAT = 0x40
+O_TRUNC = 0x200
+O_APPEND = 8
+
+; 文件类型
+FTYPE_REG = 1
+FTYPE_DIR = 2
+FTYPE_DEVICE = 3
+FTYPE_PIPE = 4
+FTYPE_SOCKET = 5
+FTYPE_SYMLINK = 6
+
+; I/O 操作类型
+IO_OP_READ = 1
+IO_OP_WRITE = 2
+IO_OP_OPEN = 3
+IO_OP_CLOSE = 4
+IO_OP_STAT = 5
+IO_OP_SEEK = 6
+
+; I/O 状态
+IO_PENDING = 0
+IO_COMPLETE = 1
+IO_ERROR = 2
+
+; Ring Buffer 大小 (必须是 2 的幂)
+RING_SIZE = 256
+RING_MASK = RING_SIZE - 1
+
+; ════════════════════════════════════════════════════════════════
+; 数据段 - I/O 控制块和缓冲区
+; ════════════════════════════════════════════════════════════════
+section '.data' data readable writable
+
+; ─── Ring Buffer 结构 ──────────────────────────────────────────
+; 提交队列 (Submission Queue)
+sq_head: dq 0
+sq_tail: dq 0
+sq_ring: times RING_SIZE * 32 db 0  ; 256 entries × 32 bytes
+
+; 完成队列 (Completion Queue)
+cq_head: dq 0
+cq_tail: dq 0
+cq_ring: times RING_SIZE * 16 db 0  ; 256 entries × 16 bytes
+
+; ─── 文件描述符表 (Plan 9 风格) ────────────────────────────────
+fd_table: times 16 dq 0  ; 16 个文件描述符
+fd_flags: times 16 db 0   ; 每fd的状态标志
+fd_type: times 16 db 0    ; 文件类型
+
+; ─── I/O 缓冲区 ─────────────────────────────────────────────────
+io_buffer: times 65536 db 0  ; 64KB I/O 缓冲区
+buffer_pos: dq 0            ; 当前缓冲区位置
+buffer_len: dq 0            ; 缓冲区有效数据长度
+
+; ─── 统计信息 ──────────────────────────────────────────────────
+stats_reads: dq 0
+stats_writes: dq 0
+stats_bytes_read: dq 0
+stats_bytes_written: dq 0
+stats_errors: dq 0
+
+; ─── 错误消息 ──────────────────────────────────────────────────
+err_ok: db "OK",0
+err_open: db "I/O Error: Cannot open file",0
+err_read: db "I/O Error: Read failed",0
+err_write: db "I/O Error: Write failed",0
+err_seek: db "I/O Error: Seek failed",0
+err_close: db "I/O Error: Close failed",0
+err_no_fd: db "I/O Error: No free file descriptor",0
+err_invalid_fd: db "I/O Error: Invalid file descriptor",0
+
+; ─── 字符串 ────────────────────────────────────────────────────
+msg_io_init: db "[Chym I/O] Async I/O subsystem initialized",10,0
+msg_open: db "[Chym I/O] Open: ",0
+msg_close: db "[Chym I/O] Close",10,0
+msg_read: db "[Chym I/O] Read ",0
+msg_write: db "[Chym I/O] Write ",0
+msg_bytes: db " bytes",10,0
+
+; ════════════════════════════════════════════════════════════════
+; 代码段
+; ════════════════════════════════════════════════════════════════
+section '.text' code readable executable
+
+; ════════════════════════════════════════════════════════════════
+; 主入口点
+; ════════════════════════════════════════════════════════════════
+chym_io_entry:
+    push rbp
+    mov rbp,rsp
+
+    ; 初始化 I/O 子系统
+    call io_init
+
+    xor eax,eax
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; io_init - 初始化 I/O 子系统 (参考 io_uring setup)
+; ════════════════════════════════════════════════════════════════
+io_init:
+    push rbp
+    mov rbp,rsp
+
+    ; 初始化 Ring Buffer
+    xor eax,eax
+    mov qword [sq_head],rax
+    mov qword [sq_tail],rax
+    mov qword [cq_head],rax
+    mov qword [cq_tail],rax
+
+    ; 初始化 fd 表
+    mov ecx,16
+.init_fd_loop:
+    dec ecx
+    mov qword [fd_table+rcx*8],0
+    mov byte [fd_flags+rcx],0
+    mov byte [fd_type+rcx],0
+    test ecx,ecx
+    jnz .init_fd_loop
+
+    ; 初始化缓冲区
+    mov qword [buffer_pos],0
+    mov qword [buffer_len],0
+
+    ; 初始化统计
+    xor eax,eax
+    mov qword [stats_reads],rax
+    mov qword [stats_writes],rax
+    mov qword [stats_bytes_read],rax
+    mov qword [stats_bytes_written],rax
+    mov qword [stats_errors],rax
+
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; chym_file_open - 打开文件 (Plan 9 风格)
+; 输入: rdi = 路径字符串, rsi = 打开标志
+; 输出: rax = fd (成功) 或负数 (错误)
+; ════════════════════════════════════════════════════════════════
+chym_file_open:
+    push rbp
+    mov rbp,rsp
+    sub rsp,64
+
+    mov qword [rbp-8],rdi      ; path
+    mov qword [rbp-16],rsi     ; flags
+
+    ; 查找空闲 fd
+    xor ecx,ecx
+.find_fd_loop:
+    cmp ecx,16
+    jge .no_fd
+
+    movzx eax,byte [fd_flags+rcx]
+    test eax,eax
+    jz .fd_found
+
+    inc ecx
+    jmp .find_fd_loop
+
+.fd_found:
+    ; 调用 Windows CreateFile
+    mov rcx,qword [rbp-8]      ; lpFileName
+    mov rdx,08000000h         ; dwDesiredAccess (GENERIC_READ)
+    mov r8,1                  ; dwCreationDisposition (OPEN_EXISTING)
+    xor r9,r9
+    mov qword [rsp],0         ; lpSecurityAttributes
+    mov dword [rsp+8],0       ; dwFlagsAndAttributes
+    mov qword [rsp+16],0      ; hTemplateFile
+
+    ; 检查写标志
+    mov rax,qword [rbp-16]
+    test eax,O_WRONLY
+    jnz .write_access
+    test eax,O_RDWR
+    jnz .read_write_access
+
+.read_access:
+    mov rdx,08000000h         ; GENERIC_READ
+    jmp .call_create
+
+.write_access:
+    mov rdx,04000000h         ; GENERIC_WRITE
+    jmp .call_create
+
+.read_write_access:
+    mov rdx,0C0000000h        ; GENERIC_READ | GENERIC_WRITE
+
+.call_create:
+    call qword [CreateFileA]
+    cmp rax,-1
+    je .open_error
+
+    ; 保存 fd
+    mov qword [fd_table+rcx*8],rax
+    mov byte [fd_flags+rcx],1
+    mov byte [fd_type+rcx],FTYPE_REG
+
+    movzx eax,cx
+    jmp .done
+
+.no_fd:
+    mov eax,-1
+    jmp .done
+
+.open_error:
+    inc qword [stats_errors]
+    mov eax,-1
+
+.done:
+    leave
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; chym_file_close - 关闭文件
+; 输入: edi = fd
+; 输出: rax = 0 (成功) 或负数 (错误)
+; ════════════════════════════════════════════════════════════════
+chym_file_close:
+    push rbp
+    mov rbp,rsp
+
+    ; 检查 fd 有效性
+    cmp edi,0
+    jl .invalid_fd
+    cmp edi,16
+    jge .invalid_fd
+
+    ; 获取文件句柄
+    movzx ecx,di
+    mov rax,qword [fd_table+rcx*8]
+    test rax,rax
+    jz .already_closed
+
+    ; 调用 Windows CloseHandle
+    mov rcx,rax
+    call qword [CloseHandle]
+
+    ; 清除 fd 表项
+    mov qword [fd_table+rcx*8],0
+    mov byte [fd_flags+rcx],0
+    mov byte [fd_type+rcx],0
+
+    xor eax,eax
+    jmp .done
+
+.already_closed:
+    xor eax,eax
+    jmp .done
+
+.invalid_fd:
+    inc qword [stats_errors]
+    mov eax,-1
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; chym_file_read - 同步读取文件 (Plan 9 风格)
+; 输入: edi = fd, rsi = 缓冲区, rdx = 长度
+; 输出: rax = 实际读取字节数 或负数 (错误)
+; ════════════════════════════════════════════════════════════════
+chym_file_read:
+    push rbp
+    mov rbp,rsp
+    sub rsp,64
+
+    mov qword [rbp-16],rsi    ; buffer
+    mov qword [rbp-24],rdx    ; length
+    movzx ecx,di
+    mov qword [rbp-8],rcx     ; fd
+
+    ; 检查 fd
+    cmp edi,0
+    jl .invalid_fd
+    cmp edi,16
+    jge .invalid_fd
+
+    ; 获取文件句柄
+    mov rcx,qword [fd_table+rcx*8]
+    test rcx,rcx
+    jz .invalid_fd
+
+    ; 读取文件
+    mov rdx,qword [rbp-16]    ; lpBuffer
+    mov r8,qword [rbp-24]     ; nNumberOfBytesToRead
+    lea r9,[rbp-48]           ; lpNumberOfBytesRead
+    mov qword [rsp],0         ; lpOverlapped
+
+    call qword [ReadFile]
+
+    test eax,eax
+    jz .read_error
+
+    ; 更新统计
+    inc qword [stats_reads]
+    mov rax,qword [rbp-48]
+    add qword [stats_bytes_read],rax
+
+    jmp .done
+
+.read_error:
+    inc qword [stats_errors]
+    mov eax,-1
+    jmp .done
+
+.invalid_fd:
+    inc qword [stats_errors]
+    mov eax,-1
+
+.done:
+    leave
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; chym_file_write - 同步写入文件 (Plan 9 风格)
+; 输入: edi = fd, rsi = 缓冲区, rdx = 长度
+; 输出: rax = 实际写入字节数 或负数 (错误)
+; ════════════════════════════════════════════════════════════════
+chym_file_write:
+    push rbp
+    mov rbp,rsp
+    sub rsp,64
+
+    mov qword [rbp-16],rsi    ; buffer
+    mov qword [rbp-24],rdx    ; length
+    movzx ecx,di
+    mov qword [rbp-8],rcx     ; fd
+
+    ; 检查 fd
+    cmp edi,0
+    jl .invalid_fd
+    cmp edi,16
+    jge .invalid_fd
+
+    ; 获取文件句柄
+    mov rcx,qword [fd_table+rcx*8]
+    test rcx,rcx
+    jz .invalid_fd
+
+    ; 写入文件
+    mov rdx,qword [rbp-16]    ; lpBuffer
+    mov r8,qword [rbp-24]     ; nNumberOfBytesToWrite
+    lea r9,[rbp-48]           ; lpNumberOfBytesWritten
+    mov qword [rsp],0         ; lpOverlapped
+
+    call qword [WriteFile]
+
+    test eax,eax
+    jz .write_error
+
+    ; 更新统计
+    inc qword [stats_writes]
+    mov rax,qword [rbp-48]
+    add qword [stats_bytes_written],rax
+
+    jmp .done
+
+.write_error:
+    inc qword [stats_errors]
+    mov eax,-1
+    jmp .done
+
+.invalid_fd:
+    inc qword [stats_errors]
+    mov eax,-1
+
+.done:
+    leave
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 异步 I/O - Ring Buffer 操作 (io_uring 风格)
+; ════════════════════════════════════════════════════════════════
+
+; ════════════════════════════════════════════════════════════════
+; io_submit - 提交 I/O 请求到 Ring Buffer
+; 输入: edi = 操作类型, rsi = 参数1, rdx = 参数2
+; 输出: rax = 提交序号 或 -1 (队列满)
+; ════════════════════════════════════════════════════════════════
+io_submit:
+    push rbp
+    mov rbp,rsp
+
+    mov qword [rbp-8],rsi
+    mov qword [rbp-16],rdx
+
+    ; 检查队列是否有空间
+    mov rax,qword [sq_tail]
+    inc rax
+    and rax,RING_MASK
+    cmp rax,qword [sq_head]
+    je .queue_full
+
+    ; 准备 SQE (Submission Queue Entry)
+    mov rcx,qword [sq_tail]
+    and rcx,RING_MASK
+    imul rcx,rcx,32          ; × 32 bytes per entry
+
+    ; 写入 SQE
+    mov byte [sq_ring+rcx],dil  ; op
+    mov byte [sq_ring+rcx+1],0   ; flags
+    mov qword [sq_ring+rcx+8],0  ; user_data
+    mov qword [sq_ring+rcx+16],rsi ; fd/buffer
+    mov qword [sq_ring+rcx+24],rdx ; offset/size
+
+    ; 更新 sq_tail
+    mov rax,qword [sq_tail]
+    inc rax
+    and rax,RING_MASK
+    mov qword [sq_tail],rax
+
+    ; 返回提交序号
+    mov rax,qword [sq_tail]
+    jmp .done
+
+.queue_full:
+    mov eax,-1
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; io_wait - 等待 I/O 完成 (io_uring_enter 风格)
+; 输入: edi = 最小完成数
+; 输出: rax = 实际完成数
+; ════════════════════════════════════════════════════════════════
+io_wait:
+    push rbp
+    mov rbp,rsp
+
+    mov dword [rbp-8],edi     ; min_complete
+
+.wait_loop:
+    ; 检查完成队列
+    mov rax,qword [cq_head]
+    cmp rax,qword [cq_tail]
+    jge .no_completions
+
+    ; 获取 CQE (Completion Queue Entry)
+    mov rcx,qword [cq_head]
+    and rcx,RING_MASK
+    imul rcx,rcx,16          ; × 16 bytes per entry
+
+    ; 读取 CQE
+    movzx eax,byte [cq_ring+rcx]  ; result
+    mov rdx,qword [cq_ring+rcx+8] ; user_data
+
+    ; 更新 cq_head
+    inc rax
+    and rax,RING_MASK
+    mov qword [cq_head],rax
+
+    jmp .wait_loop
+
+.no_completions:
+    xor eax,eax
+
+.done:
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; io_get_completion - 获取单个完成事件
+; 输出: rax = result, rdx = user_data, 或 0 表示无完成事件
+; ════════════════════════════════════════════════════════════════
+io_get_completion:
+    ; 检查完成队列
+    mov rax,qword [cq_head]
+    cmp rax,qword [cq_tail]
+    jge .no_completion
+
+    ; 获取 CQE
+    mov rcx,qword [cq_head]
+    and rcx,RING_MASK
+    imul rcx,rcx,16
+
+    ; 读取 CQE
+    movzx eax,byte [cq_ring+rcx]
+    mov rdx,qword [cq_ring+rcx+8]
+
+    ; 更新 cq_head
+    inc rax
+    and rax,RING_MASK
+    mov qword [cq_head],rax
+
+    jmp .done
+
+.no_completion:
+    xor eax,eax
+    xor edx,edx
+
+.done:
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; 高级 I/O 操作 - 分散/聚集 (Scatter/Gather)
+; ════════════════════════════════════════════════════════════════
+
+; ════════════════════════════════════════════════════════════════
+; io_readv - 分散读取 (io_uring 风格)
+; 输入: edi = fd, rsi = iovec 数组, rdx = iovec 数量
+; 输出: rax = 总字节数 或错误
+; ════════════════════════════════════════════════════════════════
+io_readv:
+    push rbp
+    mov rbp,rsp
+    sub rsp,64
+
+    mov qword [rbp-8],rsi     ; iovec array
+    mov qword [rbp-16],rdx    ; count
+    movzx ecx,di
+    mov qword [rbp-24],rcx    ; fd
+
+    xor r8,r8                 ; total bytes
+    xor r9,r9                 ; i
+
+.read_loop:
+    cmp r9,qword [rbp-16]
+    jge .done
+
+    ; 获取 iovec[i]
+    mov rax,qword [rbp-8]
+    imul r10,r9,16            ; sizeof(iovec) = 16
+    mov rsi,qword [rax+r10]   ; iov_base
+    mov rdx,qword [rax+r10+8] ; iov_len
+
+    ; 读取
+    movzx edi,byte [rbp-24]
+    call chym_file_read
+
+    test eax,eax
+    js .error
+
+    add r8,rax
+    inc r9
+    jmp .read_loop
+
+.done:
+    mov rax,r8
+    pop rbp
+    ret
+
+.error:
+    mov eax,-1
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; io_writev - 聚集写入 (io_uring 风格)
+; 输入: edi = fd, rsi = iovec 数组, rdx = iovec 数量
+; 输出: rax = 总字节数 或错误
+; ════════════════════════════════════════════════════════════════
+io_writev:
+    push rbp
+    mov rbp,rsp
+    sub rsp,64
+
+    mov qword [rbp-8],rsi     ; iovec array
+    mov qword [rbp-16],rdx     ; count
+    movzx ecx,di
+    mov qword [rbp-24],rcx    ; fd
+
+    xor r8,r8                 ; total bytes
+    xor r9,r9                 ; i
+
+.write_loop:
+    cmp r9,qword [rbp-16]
+    jge .done
+
+    ; 获取 iovec[i]
+    mov rax,qword [rbp-8]
+    imul r10,r9,16
+    mov rsi,qword [rax+r10]   ; iov_base
+    mov rdx,qword [rax+r10+8] ; iov_len
+
+    ; 写入
+    movzx edi,byte [rbp-24]
+    call chym_file_write
+
+    test eax,eax
+    js .error
+
+    add r8,rax
+    inc r9
+    jmp .write_loop
+
+.done:
+    mov rax,r8
+    pop rbp
+    ret
+
+.error:
+    mov eax,-1
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; I/O 统计接口
+; ════════════════════════════════════════════════════════════════
+io_get_stats:
+    push rbp
+    mov rbp,rsp
+
+    ; 返回统计信息地址
+    lea rax,[stats_reads]
+
+    pop rbp
+    ret
+
+; ════════════════════════════════════════════════════════════════
+; Windows API 导入
+; ════════════════════════════════════════════════════════════════
+section '.idata' import data readable writable
+
+dd 0,0,0,RVA kernel_name,RVA kernel_table
+dd 0,0,0,0,0
+
+kernel_name db 'KERNEL32.DLL',0
+
+kernel_table:
+CreateFileA: dw 0
+    db 'CreateFileA',0
+    dw 0
+ReadFile: dw 0
+    db 'ReadFile',0
+    dw 0
+WriteFile: dw 0
+    db 'WriteFile',0
+    dw 0
+CloseHandle: dw 0
+    db 'CloseHandle',0
+    dw 0
+    dw 0

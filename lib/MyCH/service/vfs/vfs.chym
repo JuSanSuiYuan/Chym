@@ -1,0 +1,92 @@
+ring1 module mych::service::vfs
+
+import mych::frame::mm
+
+pub enum 打开模式
+    只读
+    只写
+    读写
+    追加
+
+pub enum 文件类型
+    普通文件
+    目录
+    符号链接
+    设备文件
+    管道
+
+pub struct 挂载点
+    路径: str
+    文件系统: *文件系统接口
+    标志: u32
+
+pub soa 文件描述符
+    ino: u64
+    偏移: u64
+    权限: u32
+    引用计数: u32
+    类型: 文件类型
+
+pub trait 文件系统接口
+    fn 打开(路径: str, 模式: 打开模式) -> !文件句柄
+    fn 关闭(句柄: 文件句柄) -> !void
+    fn 读取(句柄: 文件句柄, 缓冲区: []u8, 大小: usize) -> !usize
+    fn 写入(句柄: 文件句柄, 数据: []u8) -> !usize
+    fn 同步(句柄: 文件句柄) -> !void
+
+pub struct 文件句柄
+    fd: 文件描述符
+    文件系统: *文件系统接口
+    路径: str
+
+pub class 虚拟文件系统
+    var 挂载点列表: []挂载点
+    var 文件描述符表: soa 文件描述符
+    var 下一个文件描述符: u32
+
+    pub fn 初始化()
+        this.挂载点列表 = []
+        this.文件描述符表 = soa 文件描述符{}
+        this.下一个文件描述符 = 0
+
+    pub fn 挂载(路径: str, 文件系统: *文件系统接口) -> !void
+        let 绝对路径 = 规范化路径(路径).or_return?
+        let 挂载点 = 挂载点{
+            路径 = 绝对路径,
+            文件系统 = 文件系统,
+            标志 = 0
+        }
+        this.挂载点列表.追加(挂载点)
+
+    pub fn 打开(路径: str, 模式: 打开模式) -> !文件句柄
+        let 绝对路径 = 规范化路径(路径).or_return?
+        let 挂载点 = 查找挂载点(绝对路径).or_return?
+        let 句柄 = 挂载点.文件系统.打开(绝对路径, 模式).or_return?
+        this.下一个文件描述符 += 1
+        return 文件句柄{
+            fd = this.文件描述符表[this.下一个文件描述符 - 1],
+            文件系统 = 挂载点.文件系统,
+            路径 = 绝对路径
+        }
+
+    pub fn 关闭(句柄: 文件句柄) -> !void
+        句柄.文件系统.关闭(句柄).or_return?
+
+    pub fn 读取(句柄: 文件句柄, 缓冲区: []u8) -> !usize
+        return 句柄.文件系统.读取(句柄, 缓冲区, 缓冲区.长度)
+
+    pub fn 写入(句柄: 文件句柄, 数据: []u8) -> !usize
+        return 句柄.文件系统.写入(句柄, 数据)
+
+fn 规范化路径(路径: str) -> !str
+    if 路径.长度 == 0
+        return 错误("路径不能为空")
+    if 路径[0] != '/'
+        return 错误("路径必须是绝对路径")
+    return 路径
+
+fn 查找挂载点(路径: str) -> !挂载点
+    for 挂载点 in this.挂载点列表
+        if 路径.开始于(挂载点.路径)
+            return 挂载点
+    return 错误("未找到挂载点")

@@ -1,0 +1,7 @@
+fn test_var() {
+  var y = 20;
+}
+
+fn main() {
+  test_var();
+}

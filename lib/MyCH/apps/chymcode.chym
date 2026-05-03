@@ -1,0 +1,1345 @@
+ring1 module mych::apps::chymcode
+
+import mych::desktop::compositor
+
+pub const CHYMCODE_VERSION: str = "2026.3.12"
+pub const CHYMCODE_TITLE: str = "chymCode - IDE"
+pub const CHYMCODE_WIDTH: u32 = 1200
+pub const CHYMCODE_HEIGHT: u32 = 800
+
+pub struct ChymCode实例
+    窗口ID: u64
+    标题: str
+    宽度: u32
+    高度: u32
+    编辑区: 编辑区
+    侧边栏: 侧边栏
+    状态栏: 状态栏
+    标题栏: 标题栏
+    命令面板: 命令面板
+    AI助手: AI助手
+    文件树: 文件树
+    标签页列表: []标签页
+    当前标签页: u32
+    前景颜色: u32
+    背景颜色: u32
+
+pub struct 编辑区
+    文本缓冲区: []行
+    光标行: u32
+    光标列: u32
+    滚动偏移X: u32
+    滚动偏移Y: u32
+    选择开始: (u32, u32)
+    选择结束: (u32, u32)
+    已选择: bool
+    撤销栈: []操作
+    重做栈: []操作
+    语法高亮: 语法高亮状态
+    括号匹配: 括号匹配状态
+    自动补全: 自动补全状态
+    多光标: []光标
+    只读: bool
+
+pub struct 行
+    文本: str
+    长度: u32
+    语法类型: u8
+    已修改: bool
+    断点: bool
+    书签: bool
+
+pub struct 操作
+    类型: 操作类型
+    行: u32
+    列: u32
+    旧文本: str
+    新文本: str
+
+pub enum 操作类型
+    插入
+    删除
+    替换
+
+pub struct 语法高亮状态
+    语言: str
+    关键词: []str
+    类型: []str
+    函数: []str
+    注释: 注释样式
+    字符串: 字符串样式
+
+pub struct 注释样式
+    单行前缀: str
+    多行开始: str
+    多行结束: str
+    颜色: u32
+
+pub struct 字符串样式
+    颜色: u32
+    支持多行: bool
+
+pub struct 括号匹配状态
+    启用: bool
+    颜色: u32
+    高亮: bool
+
+pub struct 自动补全状态
+    启用: bool
+    建议列表: []str
+    当前选择: u32
+    可见: bool
+
+pub struct 光标
+    行: u32
+    列: u32
+    锚点行: u32
+    锚点列: u32
+
+pub struct 侧边栏
+    可见: bool
+    宽度: u32
+    活动面板: 侧边栏面板
+    面板列表: []侧边栏面板
+
+pub enum 侧边栏面板
+    文件浏览器
+    搜索
+    Git
+    调试
+    扩展
+
+pub struct 状态栏
+    可见: bool
+    高度: u32
+    当前行: u32
+    当前列: u32
+    文件类型: str
+    编码: str
+    Git分支: str
+    缩进大小: u32
+    使用空格: bool
+
+pub struct 标题栏
+    高度: u32
+    背景颜色: u32
+    文本颜色: u32
+    按钮颜色: []u32
+    最小化按钮: bool
+    最大化按钮: bool
+    关闭按钮: bool
+
+pub struct 命令面板
+    可见: bool
+    输入框: str
+    命令列表: []命令
+    过滤器结果: []命令
+    当前选择: u32
+
+pub struct 命令
+    名称: str
+    描述: str
+    快捷键: str
+    回调: fn()
+
+pub struct AI助手
+    可见: bool
+    对话历史: []对话条目
+    输入框: str
+    模型: str
+    API端点: str
+    API密钥: str
+    正在思考: bool
+    响应: str
+
+pub struct 对话条目
+    角色: 对话角色
+    内容: str
+    时间戳: u64
+
+pub enum 对话角色
+    用户
+    助手
+    系统
+
+pub struct 文件树
+    根节点: 文件节点
+    展开节点: []str
+    选中节点: *文件节点
+    过滤器: str
+
+pub struct 文件节点
+    名称: str
+    路径: str
+    类型: 文件节点类型
+    子节点: []文件节点
+    已展开: bool
+    图标: str
+
+pub enum 文件节点类型
+    文件
+    目录
+    符号链接
+
+pub struct 标签页
+    标题: str
+    文件路径: str
+    已修改: bool
+    语法高亮: str
+    缓冲区: 编辑区
+
+pub fn 启动ChymCode() -> !ChymCode实例
+    let 窗口 = mych::desktop::compositor::创建窗口(
+        标题 = CHYMCODE_TITLE,
+        宽度 = CHYMCODE_WIDTH,
+        高度 = CHYMCODE_HEIGHT,
+        层级 = 100
+    )
+    let 实例 = ChymCode实例{
+        窗口ID = 窗口.窗口ID,
+        标题 = CHYMCODE_TITLE,
+        宽度 = CHYMCODE_WIDTH,
+        高度 = CHYMCODE_HEIGHT,
+        编辑区 = 创建编辑区(),
+        侧边栏 = 创建侧边栏(),
+        状态栏 = 创建状态栏(),
+        标题栏 = 创建标题栏(),
+        命令面板 = 创建命令面板(),
+        AI助手 = 创建AI助手(),
+        文件树 = 创建文件树(),
+        标签页列表 = [],
+        当前标签页 = 0,
+        前景颜色 = 0x2D3436,
+        背景颜色 = 0xF8FAFAF8
+    }
+    实例.初始化默认配置()
+    实例.创建欢迎标签页()
+    return 实例
+
+pub fn ChymCode主循环(IDE: *ChymCode实例)
+    while true
+        let 事件 = 等待IDE事件()
+        match 事件
+            IDE事件::键盘(键事件) =>
+                处理IDE键盘输入(IDE, 键事件)
+            IDE事件::鼠标(鼠标事件) =>
+                处理IDE鼠标输入(IDE, 鼠标事件)
+            IDE事件::文件(文件事件) =>
+                处理IDE文件事件(IDE, 文件事件)
+            IDE事件::AI(AI事件) =>
+                处理IDEAI事件(IDE, AI事件)
+            IDE事件::重绘 =>
+                渲染IDE帧(IDE)
+
+fn 处理IDE键盘输入(IDE: *ChymCode实例, 事件: 键盘事件)
+    if IDE.命令面板.可见
+        处理命令面板键盘(IDE, 事件)
+        return
+    if IDE.AI助手.可见
+        处理AI助手键盘(IDE, 事件)
+        return
+    if 事件.控制键
+        match 事件.键码
+            0x53 => 保存当前文件(IDE)  // Ctrl+S
+            0x4F => 打开文件对话框(IDE)  // Ctrl+O
+            0x51 => IDE退出(IDE)  // Ctrl+Q
+            0x58 => 剪切选择(IDE)  // Ctrl+X
+            0x43 => 复制选择(IDE)  // Ctrl+C
+            0x56 => 粘贴剪贴板(IDE)  // Ctrl+V
+            0x5A => 撤销操作(IDE)  // Ctrl+Z
+            0x59 => 重做操作(IDE)  // Ctrl+Y
+            0x50 => 切换命令面板(IDE)  // Ctrl+P
+            0x2E => 切换AI助手(IDE)  // Ctrl+.
+            0x42 => 切换侧边栏(IDE)  // Ctrl+B
+            0x46 => 切换全屏(IDE)  // Ctrl+F
+            0x47 => 打开转到文件(IDE)  // Ctrl+G
+            0x48 => 打开替换对话框(IDE)  // Ctrl+H
+            0x4B => 打开命令面板(IDE)  // Ctrl+K
+            0x4C => 打开问题列表(IDE)  // Ctrl+L
+            0x4D => 切换 minimap(IDE)  // Ctrl+M
+            0x4E => 新建文件(IDE)  // Ctrl+N
+            0x54 => 新建终端(IDE)  // Ctrl+T
+            0x57 => 关闭标签页(IDE)  // Ctrl+W
+            0x30 => 重置缩放(IDE)  // Ctrl+0
+            0x2B => 放大(IDE)  // Ctrl++
+            0x2D => 缩小(IDE)  // Ctrl+-
+            _ => 发送原始控制序列(IDE, 事件)
+        return
+    match 事件.键码
+        0x0D | 0x0A => 编辑器回车(IDE)
+        0x08 | 0x7F => 编辑器退格(IDE)
+        0x09 => 编辑器Tab(IDE)
+        0x1B => 编辑器ESC(IDE)
+        0x48 | 0x26 => 编辑器上箭头(IDE)
+        0x50 | 0x28 => 编辑器下箭头(IDE)
+        0x4B | 0x25 => 编辑器左箭头(IDE)
+        0x4D | 0x27 => 编辑器右箭头(IDE)
+        _ =>
+            if 事件.字符 >= 0x20 && 事件.字符 <= 0x7E
+                编辑器输入字符(IDE, 事件.字符)
+
+fn 处理IDE鼠标输入(IDE: *ChymCode实例, 事件: 鼠标事件)
+    if 事件.Y < IDE.标题栏.高度
+        处理标题栏鼠标(IDE, 事件)
+        return
+    if 事件.Y >= IDE.高度 - IDE.状态栏.高度
+        处理状态栏鼠标(IDE, 事件)
+        return
+    if 事件.X < IDE.侧边栏.宽度 && IDE.侧边栏.可见
+        处理侧边栏鼠标(IDE, 事件)
+        return
+    处理编辑区鼠标(IDE, 事件)
+
+fn 渲染IDE帧(IDE: *ChymCode实例)
+    let 窗口 = mych::desktop::compositor::查找窗口(IDE.窗口ID).or_return
+    渲染标题栏(IDE, 窗口)
+    if IDE.侧边栏.可见
+        渲染侧边栏(IDE, 窗口)
+    渲染编辑区(IDE, 窗口)
+    渲染状态栏(IDE, 窗口)
+    if IDE.命令面板.可见
+        渲染命令面板(IDE, 窗口)
+    if IDE.AI助手.可见
+        渲染AI助手(IDE, 窗口)
+    更新窗口显示(窗口)
+
+fn 创建编辑区() -> 编辑区
+    return 编辑区{
+        文本缓冲区 = [],
+        光标行 = 0,
+        光标列 = 0,
+        滚动偏移X = 0,
+        滚动偏移Y = 0,
+        选择开始 = (0, 0),
+        选择结束 = (0, 0),
+        已选择 = false,
+        撤销栈 = [],
+        重做栈 = [],
+        语法高亮 = 默认语法高亮(),
+        括号匹配 = 括号匹配状态{ 启用 = true, 颜色 = 0x98D8C8, 高亮 = false },
+        自动补全 = 自动补全状态{ 启用 = true, 建议列表 = [], 当前选择 = 0, 可见 = false },
+        多光标 = [],
+        只读 = false
+    }
+
+fn 创建侧边栏() -> 侧边栏
+    return 侧边栏{
+        可见 = true,
+        宽度 = 250,
+        活动面板 = 侧边栏面板::文件浏览器,
+        面板列表 = [
+            侧边栏面板::文件浏览器,
+            侧边栏面板::搜索,
+            侧边栏面板::Git,
+            侧边栏面板::调试,
+            侧边栏面板::扩展
+        ]
+    }
+
+fn 创建状态栏() -> 状态栏
+    return 状态栏{
+        可见 = true,
+        高度 = 24,
+        当前行 = 1,
+        当前列 = 1,
+        文件类型 = "chym",
+        编码 = "UTF-8",
+        Git分支 = "main",
+        缩进大小 = 4,
+        使用空格 = true
+    }
+
+fn 创建标题栏() -> 标题栏
+    return 标题栏{
+        高度 = 32,
+        背景颜色 = 0xF8FAFAF8,
+        文本颜色 = 0x2D3436,
+        按钮颜色 = [0xFF5F57, 0xFFBD2E, 0x28C840],
+        最小化按钮 = true,
+        最大化按钮 = true,
+        关闭按钮 = true
+    }
+
+fn 创建命令面板() -> 命令面板
+    return 命令面板{
+        可见 = false,
+        输入框 = "",
+        命令列表 = 默认命令列表(),
+        过滤器结果 = [],
+        当前选择 = 0
+    }
+
+fn 创建AI助手() -> AI助手
+    return AI助手{
+        可见 = false,
+        对话历史 = [],
+        输入框 = "",
+        模型 = "chym-ai-v1",
+        API端点 = "http://localhost:8080/ai",
+        API密钥 = "",
+        正在思考 = false,
+        响应 = ""
+    }
+
+fn 创建文件树() -> 文件树
+    return 文件树{
+        根节点 = 文件节点{
+            名称 = "workspace",
+            路径 = "/home/user/workspace",
+            类型 = 文件节点类型::目录,
+            子节点 = [],
+            已展开 = true,
+            图标 = "📁"
+        },
+        展开节点 = [],
+        选中节点 = 0 as *文件节点,
+        过滤器 = ""
+    }
+
+fn 默认命令列表() -> []命令
+    return [
+        命令{ 名称 = "文件:新建", 描述 = "创建新文件", 快捷键 = "Ctrl+N", 回调 = 新建文件回调 },
+        命令{ 名称 = "文件:打开", 描述 = "打开文件", 快捷键 = "Ctrl+O", 回调 = 打开文件回调 },
+        命令{ 名称 = "文件:保存", 描述 = "保存文件", 快捷键 = "Ctrl+S", 回调 = 保存文件回调 },
+        命令{ 名称 = "编辑:撤销", 描述 = "撤销操作", 快捷键 = "Ctrl+Z", 回调 = 撤销回调 },
+        命令{ 名称 = "编辑:重做", 描述 = "重做操作", 快捷键 = "Ctrl+Y", 回调 = 重做回调 },
+        命令{ 名称 = "视图:切换侧边栏", 描述 = "显示/隐藏侧边栏", 快捷键 = "Ctrl+B", 回调 = 切换侧边栏回调 },
+        命令{ 名称 = "视图:切换命令面板", 描述 = "打开命令面板", 快捷键 = "Ctrl+P", 回调 = 切换命令面板回调 },
+        命令{ 名称 = "AI:切换助手", 描述 = "打开AI助手", 快捷键 = "Ctrl+.", 回调 = 切换AI助手回调 },
+        命令{ 名称 = "终端:新建终端", 描述 = "打开新终端", 快捷键 = "Ctrl+T", 回调 = 新建终端回调 },
+        命令{ 名称 = "导航:转到文件", 描述 = "快速转到文件", 快捷键 = "Ctrl+G", 回调 = 转到文件回调 },
+        命令{ 名称 = "导航:转到行", 描述 = "转到指定行", 快捷键 = "Ctrl+L", 回调 = 转到行回调 }
+    ]
+
+fn 默认语法高亮() -> 语法高亮状态
+    return 语法高亮状态{
+        语言 = "chym",
+        关键词 = ["fn", "pub", "struct", "enum", "impl", "fn", "let", "mut", "const", "type", "use", "mod", "match", "if", "else", "for", "while", "loop", "return", "break", "continue"],
+        类型 = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "void"],
+        函数 = ["println", "print", "read", "write", "open", "close", "alloc", "free"],
+        注释 = 注释样式{ 单行前缀 = "//", 多行开始 = "/*", 多行结束 = "*/", 颜色 = 0x6A9955 },
+        字符串 = 字符串样式{ 颜色 = 0xCE9178, 支持多行 = true }
+    }
+
+fn 初始化默认配置(IDE: *ChymCode实例)
+    加载用户配置(IDE)
+    初始化语法高亮规则(IDE)
+    初始化自动补全引擎(IDE)
+
+fn 加载用户配置(IDE: *ChymCode实例)
+    let 配置路径 = "/home/user/.chymcode/config.json"
+    if mych::service::vfs::文件存在(配置路径)
+        let 配置内容 = mych::service::vfs::读取文件(配置路径).or_return
+        解析配置(IDE, 配置内容)
+
+fn 解析配置(IDE: *ChymCode实例, 内容: str)
+    IDE.状态栏.缩进大小 = 4
+    IDE.状态栏.使用空格 = true
+    IDE.编辑区.语法高亮 = 默认语法高亮()
+
+fn 初始化语法高亮规则(IDE: *ChymCode实例)
+    注册Chym语法(IDE)
+    注册Rust语法(IDE)
+    注册Python语法(IDE)
+    注册JavaScript语法(IDE)
+
+fn 注册Chym语法(IDE: *ChymCode实例)
+    IDE.编辑区.语法高亮.语言 = "chym"
+    IDE.编辑区.语法高亮.关键词 = ["fn", "pub", "struct", "enum", "impl", "let", "mut", "const"]
+    IDE.编辑区.语法高亮.类型 = ["u8", "u32", "u64", "i32", "f64", "bool", "str", "void"]
+
+fn 注册Rust语法(IDE: *ChymCode实例)
+    忽略语言注册()
+
+fn 注册Python语法(IDE: *ChymCode实例)
+    忽略语言注册()
+
+fn 注册JavaScript语法(IDE: *ChymCode实例)
+    忽略语言注册()
+
+fn 初始化自动补全引擎(IDE: *ChymCode实例)
+    IDE.编辑区.自动补全.建议列表 = 生成补全建议(IDE)
+
+fn 生成补全建议(IDE: *ChymCode实例) -> []str
+    return ["fn", "let", "struct", "enum", "impl", "pub", "use", "mod"]
+
+fn 忽略语言注册()
+
+fn 创建欢迎标签页(IDE: *ChymCode实例)
+    let 欢迎行 = 行{
+        文本 = "Welcome to chymCode IDE!",
+        长度 = 23,
+        语法类型 = 0,
+        已修改 = false,
+        断点 = false,
+        书签 = false
+    }
+    IDE.编辑区.文本缓冲区.追加(欢迎行)
+    IDE.编辑区.文本缓冲区.追加(行{ 文本 = "Press Ctrl+P for Command Palette", 长度 = 32, 语法类型 = 0, 已修改 = false, 断点 = false, 书签 = false })
+    IDE.编辑区.文本缓冲区.追加(行{ 文本 = "Press Ctrl+. for AI Assistant", 长度 = 29, 语法类型 = 0, 已修改 = false, 断点 = false, 书签 = false })
+
+fn 保存当前文件(IDE: *ChymCode实例)
+    let 当前标签页 = IDE.标签页列表[IDE.当前标签页]
+    if 当前标签页.文件路径 != ""
+        let 内容 = 获取编辑区内容(IDE)
+        mych::service::vfs::写入文件(当前标签页.文件路径, 内容)
+        当前标签页.已修改 = false
+        显示状态消息(IDE, "File saved")
+
+fn 打开文件对话框(IDE: *ChymCode实例)
+    显示文件打开对话框(IDE)
+
+fn IDE退出(IDE: *ChymCode实例)
+    mych::desktop::compositor::关闭窗口(IDE.窗口ID)
+
+fn 剪切选择(IDE: *ChymCode实例)
+    if IDE.编辑区.已选择
+        let 文本 = 获取选中文本(IDE)
+        mych::service::clipboard::设置剪贴板(文本)
+        删除选中文本(IDE)
+
+fn 复制选择(IDE: *ChymCode实例)
+    if IDE.编辑区.已选择
+        let 文本 = 获取选中文本(IDE)
+        mych::service::clipboard::设置剪贴板(文本)
+
+fn 粘贴剪贴板(IDE: *ChymCode实例)
+    let 文本 = mych::service::clipboard::获取剪贴板()
+    插入文本到编辑区(IDE, 文本)
+
+fn 撤销操作(IDE: *ChymCode实例)
+    if IDE.编辑区.撤销栈.长度 > 0
+        let 操作 = IDE.编辑区.撤销栈.移除末尾()
+        执行撤销(IDE, 操作)
+        IDE.编辑区.重做栈.追加(操作)
+
+fn 重做操作(IDE: *ChymCode实例)
+    if IDE.编辑区.重做栈.长度 > 0
+        let 操作 = IDE.编辑区.重做栈.移除末尾()
+        执行重做(IDE, 操作)
+        IDE.编辑区.撤销栈.追加(操作)
+
+fn 切换命令面板(IDE: *ChymCode实例)
+    IDE.命令面板.可见 = !IDE.命令面板.可见
+    if IDE.命令面板.可见
+        IDE.命令面板.输入框 = ""
+        IDE.命令面板.当前选择 = 0
+        IDE.命令面板.过滤器结果 = IDE.命令面板.命令列表
+
+fn 切换AI助手(IDE: *ChymCode实例)
+    IDE.AI助手.可见 = !IDE.AI助手.可见
+
+fn 切换侧边栏(IDE: *ChymCode实例)
+    IDE.侧边栏.可见 = !IDE.侧边栏.可见
+
+fn 切换全屏(IDE: *ChymCode实例)
+    mych::desktop::compositor::切换窗口全屏(IDE.窗口ID)
+
+fn 打开转到文件(IDE: *ChymCode实例)
+    显示转到文件对话框(IDE)
+
+fn 打开替换对话框(IDE: *ChymCode实例)
+    显示替换对话框(IDE)
+
+fn 打开命令面板(IDE: *ChymCode实例)
+    IDE.命令面板.可见 = true
+    IDE.命令面板.输入框 = ""
+    IDE.命令面板.当前选择 = 0
+
+fn 打开问题列表(IDE: *ChymCode实例)
+    显示问题列表(IDE)
+
+fn 切换minimap(IDE: *ChymCode实例)
+    IDE.显示minimap = !IDE.显示minimap
+
+fn 新建文件(IDE: *ChymCode实例)
+    let 新标签页 = 标签页{
+        标题 = "Untitled",
+        文件路径 = "",
+        已修改 = false,
+        语法高亮 = "chym",
+        缓冲区 = 创建编辑区()
+    }
+    IDE.标签页列表.追加(新标签页)
+    IDE.当前标签页 = IDE.标签页列表.长度 - 1
+
+fn 新建终端(IDE: *ChymCode实例)
+    let 终端 = mych::apps::chymterm::启动ChymTerm().or_return
+    mych::desktop::compositor::添加窗口(终端.窗口ID)
+
+fn 关闭标签页(IDE: *ChymCode实例)
+    if IDE.标签页列表.长度 > 0
+        IDE.标签页列表.移除(IDE.当前标签页)
+        if IDE.当前标签页 >= IDE.标签页列表.长度
+            IDE.当前标签页 = IDE.标签页列表.长度 - 1
+
+fn 重置缩放(IDE: *ChymCode实例)
+    IDE.字体大小 = 14
+
+fn 放大(IDE: *ChymCode实例)
+    IDE.字体大小 += 1
+
+fn 缩小(IDE: *ChymCode实例)
+    if IDE.字体大小 > 8
+        IDE.字体大小 -= 1
+
+fn 发送原始控制序列(IDE: *ChymCode实例, 事件: 键盘事件)
+    忽略控制序列(事件)
+
+fn 编辑器回车(IDE: *ChymCode实例)
+    let 当前行 = IDE.编辑区.光标行
+    let 当前列 = IDE.编辑区.光标列
+    let 行文本 = IDE.编辑区.文本缓冲区[当前行].文本
+    let 新行文本 = 行文本.截取(当前列)
+    IDE.编辑区.文本缓冲区[当前行].文本 = 行文本.截取(0, 当前列)
+    let 新行 = 行{
+        文本 = 新行文本,
+        长度 = 新行文本.长度,
+        语法类型 = IDE.编辑区.文本缓冲区[当前行].语法类型,
+        已修改 = true,
+        断点 = false,
+        书签 = false
+    }
+    IDE.编辑区.文本缓冲区.插入(当前行 + 1, 新行)
+    IDE.编辑区.光标行 += 1
+    IDE.编辑区.光标列 = 0
+    IDE.编辑区.文本缓冲区[当前行].已修改 = true
+
+fn 编辑器退格(IDE: *ChymCode实例)
+    if IDE.编辑区.光标列 > 0
+        let 当前行 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行]
+        当前行.文本 = 当前行.文本.截取(0, IDE.编辑区.光标列 - 1) + 当前行.文本.截取(IDE.编辑区.光标列)
+        IDE.编辑区.光标列 -= 1
+        当前行.已修改 = true
+    else if IDE.编辑区.光标行 > 0
+        let 上一行 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行 - 1]
+        let 当前行 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行]
+        上一行.文本 += 当前行.文本
+        上一行.长度 = 上一行.文本.长度
+        IDE.编辑区.文本缓冲区.移除(IDE.编辑区.光标行)
+        IDE.编辑区.光标行 -= 1
+        IDE.编辑区.光标列 = 上一行.长度
+        上一行.已修改 = true
+
+fn 编辑器Tab(IDE: *ChymCode实例)
+    var i = 0
+    while i < IDE.状态栏.缩进大小
+        编辑器输入字符(IDE, ' ')
+        i += 1
+
+fn 编辑器ESC(IDE: *ChymCode实例)
+    IDE.编辑区.已选择 = false
+    IDE.编辑区.自动补全.可见 = false
+    IDE.命令面板.可见 = false
+    IDE.AI助手.可见 = false
+
+fn 编辑器上箭头(IDE: *ChymCode实例)
+    if IDE.编辑区.光标行 > 0
+        IDE.编辑区.光标行 -= 1
+        if IDE.编辑区.光标列 > IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].长度
+            IDE.编辑区.光标列 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].长度
+
+fn 编辑器下箭头(IDE: *ChymCode实例)
+    if IDE.编辑区.光标行 < IDE.编辑区.文本缓冲区.长度 - 1
+        IDE.编辑区.光标行 += 1
+        if IDE.编辑区.光标列 > IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].长度
+            IDE.编辑区.光标列 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].长度
+
+fn 编辑器左箭头(IDE: *ChymCode实例)
+    if IDE.编辑区.光标列 > 0
+        IDE.编辑区.光标列 -= 1
+    else if IDE.编辑区.光标行 > 0
+        IDE.编辑区.光标行 -= 1
+        IDE.编辑区.光标列 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].长度
+
+fn 编辑器右箭头(IDE: *ChymCode实例)
+    if IDE.编辑区.光标列 < IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].长度
+        IDE.编辑区.光标列 += 1
+    else if IDE.编辑区.光标行 < IDE.编辑区.文本缓冲区.长度 - 1
+        IDE.编辑区.光标行 += 1
+        IDE.编辑区.光标列 = 0
+
+fn 编辑器输入字符(IDE: *ChymCode实例, 字符: char)
+    let 当前行 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行]
+    当前行.文本 = 当前行.文本.插入(IDE.编辑区.光标列, 字符)
+    IDE.编辑区.光标列 += 1
+    IDE.编辑区.光标列.已修改 = true
+    更新自动补全(IDE, 字符)
+
+fn 更新自动补全(IDE: *ChymCode实例, 字符: char)
+    if 字符 >= 'a' && 字符 <= 'z' || 字符 >= 'A' && 字符 <= 'Z' || 字符 == '_'
+        IDE.编辑区.自动补全.可见 = true
+        IDE.编辑区.自动补全.建议列表 = 过滤补全建议(IDE, 字符)
+    else
+        IDE.编辑区.自动补全.可见 = false
+
+fn 过滤补全建议(IDE: *ChymCode实例, 字符: char) -> []str
+    return IDE.编辑区.语法高亮.关键词
+
+fn 处理命令面板键盘(IDE: *ChymCode实例, 事件: 键盘事件)
+    match 事件.键码
+        0x0D => 执行选中命令(IDE)
+        0x26 => 上移选择(IDE)
+        0x28 => 下移选择(IDE)
+        0x1B => IDE.命令面板.可见 = false
+        _ =>
+            if 事件.字符 >= 0x20 && 事件.字符 <= 0x7E
+                IDE.命令面板.输入框 += 事件.字符
+                IDE.命令面板.过滤器结果 = 过滤命令(IDE, IDE.命令面板.输入框)
+                IDE.命令面板.当前选择 = 0
+
+fn 处理AI助手键盘(IDE: *ChymCode实例, 事件: 键盘事件)
+    match 事件.键码
+        0x0D => 发送AI请求(IDE)
+        0x1B => IDE.AI助手.可见 = false
+        _ =>
+            if 事件.字符 >= 0x20 && 事件.字符 <= 0x7E
+                IDE.AI助手.输入框 += 事件.字符
+
+fn 执行选中命令(IDE: *ChymCode实例)
+    if IDE.命令面板.当前选择 < IDE.命令面板.过滤器结果.长度
+        let 命令 = IDE.命令面板.过滤器结果[IDE.命令面板.当前选择]
+        命令.回调()
+        IDE.命令面板.可见 = false
+
+fn 上移选择(IDE: *ChymCode实例)
+    if IDE.命令面板.当前选择 > 0
+        IDE.命令面板.当前选择 -= 1
+
+fn 下移选择(IDE: *ChymCode实例)
+    if IDE.命令面板.当前选择 < IDE.命令面板.过滤器结果.长度 - 1
+        IDE.命令面板.当前选择 += 1
+
+fn 过滤命令(IDE: *ChymCode实例, 查询: str) -> []命令
+    var 结果: []命令 = []
+    for 命令 in IDE.命令面板.命令列表
+        if 命令.名称.包含(查询) || 命令.描述.包含(查询)
+            结果.追加(命令)
+    return 结果
+
+fn 发送AI请求(IDE: *ChymCode实例)
+    if IDE.AI助手.输入框.长度 > 0
+        IDE.AI助手.对话历史.追加(对话条目{
+            角色 = 对话角色::用户,
+            内容 = IDE.AI助手.输入框,
+            时间戳 = 获取当前时间()
+        })
+        IDE.AI助手.正在思考 = true
+        IDE.AI助手.响应 = 调用AI模型(IDE, IDE.AI助手.输入框)
+        IDE.AI助手.正在思考 = false
+        IDE.AI助手.对话历史.追加(对话条目{
+            角色 = 对话角色::助手,
+            内容 = IDE.AI助手.响应,
+            时间戳 = 获取当前时间()
+        })
+        IDE.AI助手.输入框 = ""
+
+fn 调用AI模型(IDE: *ChymCode实例, 查询: str) -> str
+    return "AI response for: {}".format(查询)
+
+fn 获取当前时间() -> u64
+    return mych::service::time::获取系统时间()
+
+fn 处理标题栏鼠标(IDE: *ChymCode实例, 事件: 鼠标事件)
+    if 事件.按下
+        if 事件.X < 20
+            IDE最小化(IDE)
+        else if 事件.X < 40
+            IDE最大化(IDE)
+        else if 事件.X < 60
+            IDE退出(IDE)
+        else
+            开始拖拽窗口(IDE, 事件)
+
+fn IDE最小化(IDE: *ChymCode实例)
+    mych::desktop::compositor::最小化窗口(IDE.窗口ID)
+
+fn IDE最大化(IDE: *ChymCode实例)
+    mych::desktop::compositor::最大化窗口(IDE.窗口ID)
+
+fn 开始拖拽窗口(IDE: *ChymCode实例, 事件: 鼠标事件)
+    IDE.拖拽中 = true
+    IDE.拖拽偏移X = 事件.X
+    IDE.拖拽偏移Y = 事件.Y
+
+fn 处理状态栏鼠标(IDE: *ChymCode实例, 事件: 鼠标事件)
+    忽略状态栏鼠标事件(事件)
+
+fn 处理侧边栏鼠标(IDE: *ChymCode实例, 事件: 鼠标事件)
+    if 事件.按下
+        处理文件树点击(IDE, 事件)
+
+fn 处理文件树点击(IDE: *ChymCode实例, 事件: 鼠标事件)
+    let 节点 = 查找文件树节点(IDE, 事件.Y)
+    if 节点 != 0
+        if 节点.类型 == 文件节点类型::文件
+            打开文件(IDE, 节点.路径)
+        else if 节点.类型 == 文件节点类型::目录
+            节点.已展开 = !节点.已展开
+
+fn 处理编辑区鼠标(IDE: *ChymCode实例, 事件: 鼠标事件)
+    if 事件.按下
+        let 行 = 事件.Y / 16 + IDE.编辑区.滚动偏移Y
+        let 列 = 事件.X / 8 + IDE.编辑区.滚动偏移X
+        IDE.编辑区.光标行 = 行
+        IDE.编辑区.光标列 = 列
+        IDE.编辑区.选择开始 = (行, 列)
+        IDE.编辑区.已选择 = true
+
+fn 渲染标题栏(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    var x = 0
+    while x < IDE.宽度
+        var y = 0
+        while y < IDE.标题栏.高度
+            设置窗口像素(窗口, x, y, IDE.标题栏.背景颜色)
+            y += 1
+        x += 1
+    渲染标题栏按钮(IDE, 窗口)
+    渲染标题文本(IDE, 窗口)
+
+fn 渲染标题栏按钮(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    var i = 0
+    while i < 3
+        let 颜色 = IDE.标题栏.按钮颜色[i]
+        let x = 10 + i * 20
+        let y = 10
+        渲染圆形按钮(窗口, x, y, 6, 颜色)
+        i += 1
+
+fn 渲染圆形按钮(窗口: *compositor::窗口, x: i32, y: i32, 半径: i32, 颜色: u32)
+    var cy = -半径
+    while cy <= 半径
+        var cx = -半径
+        while cx <= 半径
+            if cx * cx + cy * cy <= 半径 * 半径
+                设置窗口像素(窗口, x + cx, y + cy, 颜色)
+            cx += 1
+        cy += 1
+
+fn 渲染标题文本(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let 文本 = IDE.标题
+    var x = IDE.宽度 / 2 - 文本.长度 * 4
+    var y = 8
+    for 字符 in 文本
+        渲染字符到窗口(窗口, x, y, 字符, IDE.标题栏.文本颜色)
+        x += 8
+
+fn 渲染侧边栏(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    var x = 0
+    while x < IDE.侧边栏.宽度
+        var y = IDE.标题栏.高度
+        while y < IDE.高度 - IDE.状态栏.高度
+            设置窗口像素(窗口, x, y, 0xF0F5F3F0)
+            y += 1
+        x += 1
+    渲染文件树(IDE, 窗口)
+
+fn 渲染文件树(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let 根节点 = IDE.文件树.根节点
+    渲染文件节点(IDE, 窗口, 根节点, 0, IDE.标题栏.高度 + 10)
+
+fn 渲染文件节点(IDE: *ChymCode实例, 窗口: *compositor::窗口, 节点: 文件节点, 深度: u32, y: u32)
+    let 缩进 = 深度 * 20
+    let 图标 = 节点.图标
+    let 文本 = "{} {}".format(图标, 节点.名称)
+    渲染文本到窗口(窗口, 缩进 + 10, y, 文本, IDE.前景颜色)
+    if 节点.类型 == 文件节点类型::目录 && 节点.已展开
+        for 子节点 in 节点.子节点
+            渲染文件节点(IDE, 窗口, 子节点, 深度 + 1, y + 20)
+
+fn 渲染编辑区(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    var y = IDE.标题栏.高度
+    while y < IDE.高度 - IDE.状态栏.高度
+        var x = if IDE.侧边栏.可见 then IDE.侧边栏.宽度 else 0
+        while x < IDE.宽度
+            设置窗口像素(窗口, x, y, 0xFFFFFF)
+            x += 1
+        y += 1
+    渲染编辑文本(IDE, 窗口)
+    渲染编辑器光标(IDE, 窗口)
+    if IDE.编辑区.自动补全.可见
+        渲染自动补全(IDE, 窗口)
+
+fn 渲染编辑文本(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    var 行索引 = 0
+    while 行索引 < IDE.编辑区.文本缓冲区.长度
+        let 行 = IDE.编辑区.文本缓冲区[行索引]
+        let y = IDE.标题栏.高度 + 10 + 行索引 * 16 - IDE.编辑区.滚动偏移Y * 16
+        渲染行号(IDE, 窗口, 行索引 + 1, 5, y)
+        渲染语法高亮行(IDE, 窗口, 行, 30, y)
+        行索引 += 1
+
+fn 渲染行号(IDE: *ChymCode实例, 窗口: *compositor::窗口, 行号: u32, x: u32, y: u32)
+    let 文本 = "{}".format(行号)
+    渲染文本到窗口(窗口, x, y, 文本, 0x636E72)
+
+fn 渲染语法高亮行(IDE: *ChymCode实例, 窗口: *compositor::窗口, 行: 行, x: u32, y: u32)
+    let 文本 = 行.文本
+    var 当前X = x
+    var 字符索引 = 0
+    while 字符索引 < 文本.长度
+        let 字符 = 文本[字符索引]
+        let 颜色 = 获取字符颜色(IDE, 文本, 字符索引)
+        渲染字符到窗口(窗口, 当前X, y, 字符, 颜色)
+        当前X += 8
+        字符索引 += 1
+
+fn 获取字符颜色(IDE: *ChymCode实例, 文本: str, 索引: u32) -> u32
+    if 文本.开始于("//", 索引)
+        return IDE.编辑区.语法高亮.注释.颜色
+    if 文本.开始于("\"", 索引)
+        return IDE.编辑区.语法高亮.字符串.颜色
+    let 单词 = 提取单词(文本, 索引)
+    if IDE.编辑区.语法高亮.关键词.包含(单词)
+        return 0x569CD6
+    if IDE.编辑区.语法高亮.类型.包含(单词)
+        return 0x4EC9B0
+    return IDE.前景颜色
+
+fn 提取单词(文本: str, 索引: u32) -> str
+    var 开始 = 索引
+    while 开始 > 0 && (文本[开始 - 1] >= 'a' && 文本[开始 - 1] <= 'z' || 文本[开始 - 1] >= 'A' && 文本[开始 - 1] <= 'Z' || 文本[开始 - 1] == '_')
+        开始 -= 1
+    var 结束 = 索引
+    while 结束 < 文本.长度 && (文本[结束] >= 'a' && 文本[结束] <= 'z' || 文本[结束] >= 'A' && 文本[结束] <= 'Z' || 文本[结束] == '_')
+        结束 += 1
+    return 文本.截取(开始, 结束 - 开始)
+
+fn 渲染编辑器光标(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let x = 30 + IDE.编辑区.光标列 * 8 - IDE.编辑区.滚动偏移X * 8
+    let y = IDE.标题栏.高度 + 10 + IDE.编辑区.光标行 * 16 - IDE.编辑区.滚动偏移Y * 16
+    渲染光标矩形(窗口, x, y, 2, 16, IDE.前景颜色)
+
+fn 渲染光标矩形(窗口: *compositor::窗口, x: i32, y: i32, 宽度: i32, 高度: i32, 颜色: u32)
+    var cy = 0
+    while cy < 高度
+        var cx = 0
+        while cx < 宽度
+            设置窗口像素(窗口, x + cx, y + cy, 颜色)
+            cx += 1
+        cy += 1
+
+fn 渲染自动补全(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let 宽度 = 200
+    let 高度 = IDE.编辑区.自动补全.建议列表.长度 * 16
+    let x = 30 + IDE.编辑区.光标列 * 8
+    let y = IDE.标题栏.高度 + 10 + IDE.编辑区.光标行 * 16 + 16
+    var cy = 0
+    while cy < 高度
+        var cx = 0
+        while cx < 宽度
+            设置窗口像素(窗口, x + cx, y + cy, 0xF8FAFAF8)
+            cx += 1
+        cy += 1
+    var i = 0
+    while i < IDE.编辑区.自动补全.建议列表.长度
+        let 建议 = IDE.编辑区.自动补全.建议列表[i]
+        let 颜色 = if i == IDE.编辑区.自动补全.当前选择 then 0x98D8C8 else IDE.前景颜色
+        渲染文本到窗口(窗口, x + 5, y + i * 16 + 2, 建议, 颜色)
+        i += 1
+
+fn 渲染状态栏(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    var y = IDE.高度 - IDE.状态栏.高度
+    while y < IDE.高度
+        var x = 0
+        while x < IDE.宽度
+            设置窗口像素(窗口, x, y, 0x98D8C8)
+            x += 1
+        y += 1
+    渲染状态栏信息(IDE, 窗口)
+
+fn 渲染状态栏信息(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let 行信息 = "Ln {}, Col {}".format(IDE.编辑区.光标行 + 1, IDE.编辑区.光标列 + 1)
+    渲染文本到窗口(窗口, 10, IDE.高度 - 20, 行信息, 0xFFFFFF)
+    let 文件信息 = "{}".format(IDE.状态栏.文件类型)
+    渲染文本到窗口(窗口, IDE.宽度 - 80, IDE.高度 - 20, 文件信息, 0xFFFFFF)
+
+fn 渲染命令面板(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let 宽度 = 600
+    let 高度 = 400
+    let x = (IDE.宽度 - 宽度) / 2
+    let y = 100
+    var cy = 0
+    while cy < 高度
+        var cx = 0
+        while cx < 宽度
+            设置窗口像素(窗口, x + cx, y + cy, 0x2D3436)
+            cx += 1
+        cy += 1
+    渲染命令面板输入框(IDE, 窗口, x, y, 宽度)
+    渲染命令列表(IDE, 窗口, x, y + 30, 宽度)
+
+fn 渲染命令面板输入框(IDE: *ChymCode实例, 窗口: *compositor::窗口, x: u32, y: u32, 宽度: u32)
+    let 提示 = "> {}".format(IDe.命令面板.输入框)
+    渲染文本到窗口(窗口, x + 10, y + 5, 提示, 0xFFFFFF)
+
+fn 渲染命令列表(IDE: *ChymCode实例, 窗口: *compositor::窗口, x: u32, y: u32, 宽度: u32)
+    var i = 0
+    while i < IDE.命令面板.过滤器结果.长度 && i < 8
+        let 命令 = IDE.命令面板.过滤器结果[i]
+        let 颜色 = if i == IDE.命令面板.当前选择 then 0x98D8C8 else 0xC8D0D4
+        渲染文本到窗口(窗口, x + 10, y + i * 25 + 5, 命令.名称, 颜色)
+        渲染文本到窗口(窗口, x + 200, y + i * 25 + 5, 命令.快捷键, 0x636E72)
+        i += 1
+
+fn 渲染AI助手(IDE: *ChymCode实例, 窗口: *compositor::窗口)
+    let 宽度 = 400
+    let 高度 = IDE.高度 - IDE.标题栏.高度 - IDE.状态栏.高度
+    let x = IDE.宽度 - 宽度
+    let y = IDE.标题栏.高度
+    var cy = 0
+    while cy < 高度
+        var cx = 0
+        while cx < 宽度
+            设置窗口像素(窗口, x + cx, y + cy, 0xF0F5F3F0)
+            cx += 1
+        cy += 1
+    渲染AI对话历史(IDE, 窗口, x, y, 宽度, 高度 - 50)
+    渲染AI输入框(IDE, 窗口, x, y + 高度 - 40, 宽度)
+
+fn 渲染AI对话历史(IDE: *ChymCode实例, 窗口: *compositor::窗口, x: u32, y: u32, 宽度: u32, 高度: u32)
+    var i = 0
+    while i < IDE.AI助手.对话历史.长度
+        let 条目 = IDE.AI助手.对话历史[i]
+        let 角色颜色 = match 条目.角色
+            对话角色::用户 => 0x98D8C8
+            对话角色::助手 => 0x636E72
+            对话角色::系统 => 0xF39C12
+        let 角色文本 = match 条目.角色
+            对话角色::用户 => "You"
+            对话角色::助手 => "AI"
+            对话角色::系统 => "System"
+        渲染文本到窗口(窗口, x + 10, y + i * 40 + 10, "{}: {}".format(角色文本, 条目.内容), 角色颜色)
+        i += 1
+
+fn 渲染AI输入框(IDE: *ChymCode实例, 窗口: *compositor::窗口, x: u32, y: u32, 宽度: u32)
+    let 文本 = "Ask AI: {}".format(IDe.AI助手.输入框)
+    渲染文本到窗口(窗口, x + 10, y + 10, 文本, IDE.前景颜色)
+
+fn 渲染字符到窗口(窗口: *compositor::窗口, x: u32, y: u32, 字符: char, 颜色: u32)
+    let 字体 = 获取IDE字体()
+    let 位图 = 字体.获取字符位图(字符)
+    var py = 0
+    while py < 16
+        var px = 0
+        while px < 8
+            if 位图.像素设置(px, py)
+                设置窗口像素(窗口, x + px, y + py, 颜色)
+            px += 1
+        py += 1
+
+fn 渲染文本到窗口(窗口: *compositor::窗口, x: u32, y: u32, 文本: str, 颜色: u32)
+    var 当前X = x
+    for 字符 in 文本
+        渲染字符到窗口(窗口, 当前X, y, 字符, 颜色)
+        当前X += 8
+
+fn 设置窗口像素(窗口: *compositor::窗口, x: i32, y: i32, 颜色: u32)
+    if x >= 0 && x < 窗口.宽度 as i32 && y >= 0 && y < 窗口.高度 as i32
+        let 偏移 = (y * 窗口.宽度 as i32 + x) * 4
+        窗口.缓冲区[偏移 + 0] = (颜色 >> 16) as u8
+        窗口.缓冲区[偏移 + 1] = (颜色 >> 8) as u8
+        窗口.缓冲区[偏移 + 2] = 颜色 as u8
+        窗口.缓冲区[偏移 + 3] = 0xFF
+
+fn 更新窗口显示(窗口: *compositor::窗口)
+    mych::desktop::render::提交窗口缓冲区(窗口)
+
+fn 获取IDE字体() -> *终端字体
+    return 内置IDE字体
+
+fn 等待IDE事件() -> IDE事件
+    return mych::desktop::compositor::等待事件()
+
+fn 显示状态消息(IDE: *ChymCode实例, 消息: str)
+    IDE.状态栏消息 = 消息
+    IDE.状态栏消息计时 = 120
+
+fn 获取编辑区内容(IDE: *ChymCode实例) -> str
+    var 内容 = ""
+    for 行 in IDE.编辑区.文本缓冲区
+        内容 += 行.文本 + "\n"
+    return 内容
+
+fn 获取选中文本(IDE: *ChymCode实例) -> str
+    var 文本 = ""
+    var y = IDE.编辑区.选择开始.0
+    while y <= IDE.编辑区.选择结束.0
+        let 行 = IDE.编辑区.文本缓冲区[y]
+        if y == IDE.编辑区.选择开始.0 && y == IDE.编辑区.选择结束.0
+            文本 += 行.文本.截取(IDE.编辑区.选择开始.1, IDE.编辑区.选择结束.1 - IDE.编辑区.选择开始.1)
+        else if y == IDE.编辑区.选择开始.0
+            文本 += 行.文本.截取(IDE.编辑区.选择开始.1)
+        else if y == IDE.编辑区.选择结束.0
+            文本 += 行.文本.截取(0, IDE.编辑区.选择结束.1)
+        else
+            文本 += 行.文本
+        y += 1
+    return 文本
+
+fn 删除选中文本(IDE: *ChymCode实例)
+    let 开始 = IDE.编辑区.选择开始
+    let 结束 = IDE.编辑区.选择结束
+    if 开始.0 == 结束.0
+        let 行 = IDE.编辑区.文本缓冲区[开始.0]
+        行.文本 = 行.文本.截取(0, 开始.1) + 行.文本.截取(结束.1)
+        行.长度 = 行.文本.长度
+        IDE.编辑区.光标列 = 开始.1
+    IDE.编辑区.已选择 = false
+
+fn 插入文本到编辑区(IDE: *ChymCode实例, 文本: str)
+    for 字符 in 文本
+        if 字符 == '\n'
+            IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].文本 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].文本.插入(IDE.编辑区.光标列, 字符)
+            IDE.编辑区.光标行 += 1
+            IDE.编辑区.光标列 = 0
+        else
+            IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].文本 = IDE.编辑区.文本缓冲区[IDE.编辑区.光标行].文本.插入(IDE.编辑区.光标列, 字符)
+            IDE.编辑区.光标列 += 1
+
+fn 执行撤销(IDE: *ChymCode实例, 操作: 操作)
+    let 行 = IDE.编辑区.文本缓冲区[操作.行]
+    match 操作.类型
+        操作类型::插入 =>
+            行.文本 = 行.文本.截取(0, 操作.列) + 行.文本.截取(操作.列 + 操作.新文本.长度)
+        操作类型::删除 =>
+            行.文本 = 行.文本.截取(0, 操作.列) + 操作.旧文本 + 行.文本.截取(操作.列)
+        操作类型::替换 =>
+            行.文本 = 行.文本.截取(0, 操作.列) + 操作.旧文本 + 行.文本.截取(操作.列 + 操作.新文本.长度)
+    行.长度 = 行.文本.长度
+
+fn 执行重做(IDE: *ChymCode实例, 操作: 操作)
+    let 行 = IDE.编辑区.文本缓冲区[操作.行]
+    match 操作.类型
+        操作类型::插入 =>
+            行.文本 = 行.文本.截取(0, 操作.列) + 操作.新文本 + 行.文本.截取(操作.列)
+        操作类型::删除 =>
+            行.文本 = 行.文本.截取(0, 操作.列) + 行.文本.截取(操作.列 + 操作.旧文本.长度)
+        操作类型::替换 =>
+            行.文本 = 行.文本.截取(0, 操作.列) + 操作.新文本 + 行.文本.截取(操作.列 + 操作.旧文本.长度)
+    行.长度 = 行.文本.长度
+
+fn 显示文件打开对话框(IDE: *ChymCode实例)
+    IDE.文件对话框可见 = true
+
+fn 显示转到文件对话框(IDE: *ChymCode实例)
+    IDE.转到文件对话框可见 = true
+
+fn 显示替换对话框(IDE: *ChymCode实例)
+    IDE.替换对话框可见 = true
+
+fn 显示问题列表(IDE: *ChymCode实例)
+    IDE.问题列表可见 = true
+
+fn 打开文件(IDE: *ChymCode实例, 路径: str)
+    let 内容 = mych::service::vfs::读取文件(路径).or_return
+    let 标签页 = 标签页{
+        标题 = 路径.分割("/").末尾(),
+        文件路径 = 路径,
+        已修改 = false,
+        语法高亮 = 检测文件类型(路径),
+        缓冲区 = 创建编辑区()
+    }
+    IDE.标签页列表.追加(标签页)
+    IDE.当前标签页 = IDE.标签页列表.长度 - 1
+    解析文件内容(IDE, 内容)
+
+fn 解析文件内容(IDE: *ChymCode实例, 内容: str)
+    IDE.编辑区.文本缓冲区 = []
+    let 行列表 = 内容.分割("\n")
+    for 行文本 in 行列表
+        IDE.编辑区.文本缓冲区.追加(行{
+            文本 = 行文本,
+            长度 = 行文本.长度,
+            语法类型 = 0,
+            已修改 = false,
+            断点 = false,
+            书签 = false
+        })
+
+fn 检测文件类型(路径: str) -> str
+    if 路径.结束于(".chym")
+        return "chym"
+    if 路径.结束于(".rs")
+        return "rust"
+    if 路径.结束于(".py")
+        return "python"
+    if 路径.结束于(".js")
+        return "javascript"
+    return "text"
+
+fn 查找文件树节点(IDE: *ChymCode实例, Y: f32) -> *文件节点
+    return 0 as *文件节点
+
+fn 忽略控制序列(事件: 键盘事件)
+    事件.忽略()
+
+fn 忽略状态栏鼠标事件(事件: 鼠标事件)
+    事件.忽略()
+
+impl IDE事件
+    fn 忽略(self)
+
+impl str
+    fn 开始于(self, 前缀: str, 偏移: u32) -> bool
+        if self.长度 < 前缀.长度 + 偏移
+            return false
+        var i = 0
+        while i < 前缀.长度
+            if self[偏移 + i] != 前缀[i]
+                return false
+            i += 1
+        return true
+
+    fn 截取(self, 开始: u32, 长度: u32) -> str
+        return self[开始..开始+长度]
+
+    fn 截取(self, 开始: u32) -> str
+        return self[开始..]
+
+    fn 插入(self, 位置: u32, 字符: char) -> str
+        return self.截取(0, 位置) + 字符 + self.截取(位置)
+
+    fn 包含(self, 子串: str) -> bool
+        var i = 0
+        while i <= self.长度 - 子串.长度
+            if self.截取(i, 子串.长度) == 子串
+                return true
+            i += 1
+        return false
+
+    fn 分割(self, 分隔符: str) -> []str
+        var 结果: []str = []
+        var 当前 = ""
+        var i = 0
+        while i < self.长度
+            if self[i] == 分隔符[0]
+                结果.追加(当前)
+                当前 = ""
+            else
+                当前 += self[i]
+            i += 1
+        if 当前.长度 > 0
+            结果.追加(当前)
+        return 结果
+
+    fn 末尾(self) -> str
+        let 列表 = self.分割("/")
+        return 列表[列表.长度 - 1]
+
+    fn 结束于(self, 后缀: str) -> bool
+        if self.长度 < 后缀.长度
+            return false
+        return self.截取(self.长度 - 后缀.长度) == 后缀
+
+impl ChymCode实例
+    var 字体大小: u32 = 14
+    var 显示minimap: bool = true
+    var 拖拽中: bool = false
+    var 拖拽偏移X: f32 = 0.0
+    var 拖拽偏移Y: f32 = 0.0
+    var 状态栏消息: str = ""
+    var 状态栏消息计时: u32 = 0
+    var 文件对话框可见: bool = false
+    var 转到文件对话框可见: bool = false
+    var 替换对话框可见: bool = false
+    var 问题列表可见: bool = false
+
+pub enum IDE事件
+    键盘(键盘事件)
+    鼠标(鼠标事件)
+    文件(文件事件)
+    AI(AI事件)
+    重绘
+
+pub struct 键盘事件
+    键码: u32
+    字符: char
+    控制键: bool
+    Alt键: bool
+    Shift键: bool
+
+pub struct 鼠标事件
+    X: f32
+    Y: f32
+    按钮: u32
+    按下: bool
+    滚动X: f32
+    滚动Y: f32
+    控制键: bool
+    移动: bool
+
+pub struct 文件事件
+    路径: str
+    类型: 文件事件类型
+
+pub enum 文件事件类型
+    创建
+    修改
+    删除
+
+pub struct AI事件
+    响应: str
+    错误: str
+
+pub struct 终端字体
+    大小: u32
+    名称: str
+    行高: u32
+    字符宽度: u32
+
+    fn 获取字符位图(self, 字符: char) -> 字符位图
+        return 内置字体位图[字符]
+
+pub struct 字符位图
+    数据: [16]u8
+    宽度: u32
+    高度: u32
+
+    fn 像素设置(self, x: u32, y: u32) -> bool
+        if y >= self.高度 || x >= 8
+            return false
+        let 字节 = self.数据[y]
+        return (字节 & (1 << (7 - x))) != 0
+
+var 内置IDE字体: 终端字体 = 终端字体{
+    大小 = 14,
+    名称 = "monospace",
+    行高 = 16,
+    字符宽度 = 8
+}
+
+var 内置字体位图: [256]字符位图 = [字符位图{ 数据 = [0; 16], 宽度 = 8, 高度 = 16 }; 256]
+
+fn 新建文件回调()
+    println!("新建文件")
+
+fn 打开文件回调()
+    println!("打开文件")
+
+fn 保存文件回调()
+    println!("保存文件")
+
+fn 撤销回调()
+    println!("撤销")
+
+fn 重做回调()
+    println!("重做")
+
+fn 切换侧边栏回调()
+    println!("切换侧边栏")
+
+fn 切换命令面板回调()
+    println!("切换命令面板")
+
+fn 切换AI助手回调()
+    println!("切换AI助手")
+
+fn 新建终端回调()
+    println!("新建终端")
+
+fn 转到文件回调()
+    println!("转到文件")
+
+fn 转到行回调()
+    println!("转到行")

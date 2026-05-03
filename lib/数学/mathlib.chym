@@ -1,0 +1,182 @@
+; ============================================================
+;           Chym Mathlib - 数学库入口
+;           Chym Mathematic Library
+;           Version: 2026.3.12
+; ============================================================
+
+; ============================================================
+;           模块组织
+; ============================================================
+;
+;   math/
+;   ├── 代数/           ; Algebraic Structures
+;   │   ├── 群论.chym   ; Groups
+;   │   ├── 环论.chym   ; Rings
+;   │   └── 模论.chym   ; Modules
+;   ├── 拓扑/           ; Topology
+;   │   ├── 拓扑空间.chym
+;   │   └── 度量空间.chym
+;   ├── 线性代数/       ; Linear Algebra
+;   │   ├── 矩阵.chym
+;   │   ├── 向量空间.chym
+;   │   └── 线性映射.chym
+;   ├── 分析/           ; Analysis
+;   │   ├── 实数.chym
+;   │   └── 极限.chym
+;   ├── 数值计算/       ; Numerical
+;   │   ├── 数值积分.chym
+;   │   ├── 数值微分.chym
+;   │   └── 统计.chym
+;   └── 几何/           ; Geometry
+;       ├── 向量几何.chym
+;       └── 黎曼几何.wat ; Riemannian Geometry
+;
+;   physics/
+;   ├── 单位系统/       ; Physical Units
+;   │   └── 物理单位.wat
+;   └── 仿真引擎/       ; Physics Simulation
+;       └── 物理仿真.wat
+;
+; ============================================================
+
+; ============================================================
+;           导出符号
+; ============================================================
+
+global math_version
+global math_init
+global math_aliases
+
+; ============================================================
+;           版本信息
+; ============================================================
+
+section .data
+
+math_version:
+    db "Chym Mathlib v1.0.0", 0
+    db "Based on mathlib design", 0
+    db "2026.03.12", 0
+
+math_module_list:
+    dq module_algebra
+    dq module_topology
+    dq module_linear_algebra
+    dq module_analysis
+    dq module_numerical
+    dq module_geometry
+    dq module_physics
+
+module_algebra:
+    db "algebra", 0
+    db "Group, Ring, Module structures", 0
+    dq algebra_group
+    dq algebra_ring
+    dq algebra_module
+
+module_topology:
+    db "topology", 0
+    db "Topological and Metric Spaces", 0
+    dq topology_space
+    dq topology_metric
+
+module_linear_algebra:
+    db "linear_algebra", 0
+    db "Vector Spaces and Matrices", 0
+    dq linalg_matrix
+    dq linalg_vector_space
+
+module_analysis:
+    db "analysis", 0
+    db "Real Numbers and Limits", 0
+    dq analysis_real
+    dq analysis_limit
+
+module_numerical:
+    db "numerical", 0
+    db "Numerical Methods and Statistics", 0
+    dq numerical_integrate
+    dq numerical_differentiate
+    dq numerical_stats
+
+module_geometry:
+    db "geometry", 0
+    db "Vector Geometry and Riemannian Geometry", 0
+    dq geometry_vector
+    dq geometry_riemann
+
+module_physics:
+    db "physics", 0
+    db "Physical Units and Simulation Engine", 0
+    dq physics_units
+    dq physics_simulation
+
+section .text
+
+; ============================================================
+;           初始化
+; ============================================================
+
+; math_init - 初始化数学库
+; Output: eax = 0 成功
+math_init:
+    push rbp
+    mov rbp, rsp
+
+    ; 初始化各模块
+    call algebra_group_init
+    call algebra_ring_init
+    call algebra_module_init
+
+    call topology_space_init
+    call topology_metric_init
+
+    call linalg_matrix_init
+    call linalg_vector_space_init
+
+    call analysis_real_init
+    call analysis_limit_init
+
+    call numerical_integrate_init
+    call numerical_differentiate_init
+    call numerical_stats_init
+
+    call geometry_vector_init
+    ; 黎曼几何初始化 (WAT 导出)
+
+    ; 物理单位初始化 (WAT 导出)
+    ; 物理仿真初始化 (WAT 导出)
+
+    xor eax, eax
+    leave
+    ret
+
+; math_aliases - 设置数学别名
+; Input: rdi = alias table
+math_aliases:
+    ; sin -> math.sin
+    ; cos -> math.cos
+    ; tan -> math.tan
+    ; exp -> math.exp
+    ; log -> math.log
+    ; sqrt -> math.sqrt
+    ; abs -> math.abs
+    ; dot -> linalg.dot
+    ; cross -> linalg.cross
+    ; det -> linalg.det
+    ; norm -> metric.norm
+
+    ; 黎曼几何别名
+    ; metric -> riemann.metric
+    ; geodesic -> riemann.geodesic
+    ; christoffel -> riemann.christoffel
+
+    ; 物理单位别名
+    ; meter -> physics.meter
+    ; kilogram -> physics.kilogram
+    ; second -> physics.second
+    ; ampere -> physics.ampere
+    ; kelvin -> physics.kelvin
+    ; mole -> physics.mole
+    ; candela -> physics.candela
+    ret

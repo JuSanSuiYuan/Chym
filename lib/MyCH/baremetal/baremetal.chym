@@ -1,0 +1,68 @@
+ring0 module mych::baremetal
+
+pub fn 初始化()
+    mych::frame::内核入口(获取引导信息())
+    mych::service::初始化服务层()
+    启动初始进程()
+
+fn 获取引导信息() -> *mych::frame::引导信息
+    run0 asm
+        mov rax, 0x10000
+        ret
+
+fn 启动初始进程()
+    let 入口 = 获取内核主入口()
+    mych::service::process::创建进程("init", 入口, 0)
+
+fn 获取内核主入口() -> *fn()
+    return baremetal_main
+
+fn baremetal_main()
+    mych::frame::int::注册中断处理(0x20, 时钟中断处理)
+    mych::frame::int::注册中断处理(0x80, 系统调用处理)
+    println!("MyCH 裸机模式已启动")
+    mych::service::调度器主循环()
+
+fn 时钟中断处理()
+    mych::service::process::让出CPU()
+
+fn 系统调用处理(编号: u64, 参数1: u64, 参数2: u64, 参数3: u64) -> u64
+    match 编号
+        0 => sys_write(参数1, 参数2, 参数3)
+        1 => sys_read(参数1, 参数2, 参数3)
+        2 => sys_exit(参数1)
+        _ => 0xFFFFFFFFFFFFFFFF
+
+fn sys_write(fd: u64, 缓冲区: u64, 大小: u64) -> u64
+    var i = 0
+    while i < 大小
+        run0 asm
+            mov al, [缓冲区 + i]
+            out 0xE9, al
+        i += 1
+    return 大小
+
+fn sys_read(fd: u64, 缓冲区: u64, 大小: u64) -> u64
+    return 0
+
+fn sys_exit(代码: u64) -> u64
+    run0 asm
+        hlt
+        jmp sys_exit
+
+pub fn 获取硬件信息() -> 硬件信息
+    var 信息 = 硬件信息{}
+    run0 asm
+        cpuid
+        mov [信息.处理器名称], eax
+        mov [信息.处理器名称 + 4], ebx
+        mov [信息.处理器名称 + 8], ecx
+        mov [信息.处理器名称 + 12], edx
+        mov eax, cr0
+        mov [信息.特性标志], eax
+    return 信息
+
+pub struct 硬件信息
+    处理器名称: [u8; 48]
+    特性标志: u32
+    内存大小: u64

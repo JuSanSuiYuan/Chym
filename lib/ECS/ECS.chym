@@ -1,0 +1,166 @@
+ring1 module ECS
+
+component 位置
+    x: f32
+    y: f32
+    z: f32
+
+component 速度
+    vx: f32
+    vy: f32
+    vz: f32
+
+component 生命值
+    hp: i32
+    max_hp: i32
+
+component 渲染
+    网格: str
+    材质: str
+    可见: bool
+
+component 刚体
+    质量: f32
+    半径: f32
+    弹性: f32
+
+struct World
+    var 实体列表: []Entity
+    var 组件存储: component_storage
+    var 查询缓存: map(str, QueryResult)
+
+struct Entity
+    var id: u64
+    var 组件: []Component
+    var 激活: bool
+
+struct component_storage
+    var 位置数据: []位置
+    var 速度数据: []速度
+    var 生命值数据: []生命值
+    var 渲染数据: []渲染
+    var 刚体数据: []刚体
+
+struct QueryResult
+    var 实体列表: []Entity
+    var 组件列表: map(type, []Component)
+
+fn World::new() -> World
+    return World {
+        .实体列表 = []Entity{},
+        .组件存储 = component_storage {
+            .位置数据 = []位置{},
+            .速度数据 = []速度{},
+            .生命值数据 = []生命值{},
+            .渲染数据 = []渲染{},
+            .刚体数据 = []刚体{}
+        },
+        .查询缓存 = map(str, QueryResult){}
+    }
+
+fn World::create(世界: *World) -> Entity
+    let id = 世界.生成实体ID()
+    let entity = Entity {
+        .id = id,
+        .组件 = []Component{},
+        .激活 = true
+    }
+    世界.实体列表.添加(entity)
+    return entity
+
+fn World::destroy(世界: *World, entity: Entity)
+    for i in 0..世界.实体列表.长度
+        if 世界.实体列表[i].id == entity.id
+            世界.实体列表.移除(i)
+            break
+
+fn World::query(世界: *World, 组件类型: []type) -> QueryResult
+    var 匹配的实体 = []Entity{}
+    var 匹配的组件 = map(type, []Component){}
+
+    for entity in 世界.实体列表
+        if entity.激活 and entity.has_all(组件类型)
+            匹配的实体.添加(entity)
+
+    for 类型 in 组件类型
+        匹配的组件[类型] = 世界.组件存储.get_all(类型)
+
+    return QueryResult {
+        .实体列表 = 匹配的实体,
+        .组件列表 = 匹配的组件
+    }
+
+fn Entity::add(entity: *Entity, component: Component)
+    entity.组件.添加(component)
+
+fn Entity::remove(entity: *Entity, 类型: type)
+    for i in 0..entity.组件.长度
+        if entity.组件[i].类型 == 类型
+            entity.组件.移除(i)
+            break
+
+fn Entity::has(entity: *Entity, 类型: type) -> bool
+    for comp in entity.组件
+        if comp.类型 == 类型
+            return true
+    return false
+
+fn Entity::has_all(entity: *Entity, 类型列表: []type) -> bool
+    for 类型 in 类型列表
+        if not entity.has(类型)
+            return false
+    return true
+
+fn Entity::get(entity: *Entity, 类型: type) -> *Component
+    for comp in entity.组件
+        if comp.类型 == 类型
+            return comp
+    return nil
+
+struct Component
+    var 类型: type
+    var 数据: *
+
+struct 系统
+    var 名称: str
+    var 需要组件: []type
+    var 更新函数: fn(QueryResult)
+
+fn 系统管理器(世界: *World) -> 系统管理器
+    return 系统管理器 {
+        .世界 = 世界,
+        .系统列表 = []系统{}
+    }
+
+struct 系统管理器
+    var 世界: *World
+    var 系统列表: []系统
+
+fn 系统管理器::register(管理器: *系统管理器, 系统: 系统)
+    管理器.系统列表.添加(系统)
+
+fn 系统管理器::update(管理器: *系统管理器, dt: f32)
+    for 系统 in 管理器.系统列表
+        let 查询 = 管理器.世界.query(系统.需要组件)
+        系统.更新函数(查询)
+
+fn 物理系统(查询: QueryResult, dt: f32)
+    let 位置列表 = 查询.组件列表[type(位置)]
+    let 速度列表 = 查询.组件列表[type(速度)]
+
+    for i in 0..位置列表.长度
+        let pos = 位置列表[i] as *位置
+        let vel = 速度列表[i] as *速度
+        pos.x = pos.x + vel.vx * dt
+        pos.y = pos.y + vel.vy * dt
+        pos.z = pos.z + vel.vz * dt
+
+fn 渲染系统(查询: QueryResult)
+    let 位置列表 = 查询.组件列表[type(位置)]
+    let 渲染列表 = 查询.组件列表[type(渲染)]
+
+    for i in 0..渲染列表.长度
+        let ren = 渲染列表[i] as *渲染
+        if ren.可见
+            let pos = 位置列表[i] as *位置
+            render_mesh(ren.网格, ren.材质, pos.x, pos.y, pos.z)

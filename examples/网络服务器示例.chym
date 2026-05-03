@@ -1,0 +1,43 @@
+ring1 module 网络服务器示例
+
+import chym::io
+import chym::io::Io调度器
+import 异步
+
+struct Tcp连接
+    var 描述符: i32
+    var 地址: []const u8
+    var 端口: u16
+
+fn 处理请求(连接: Tcp连接, io: *Io调度器) !void
+    var 缓冲区 = []u8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    
+    let 请求结果 = io::读取(io.文件句柄{.描述符 = 连接.描述符, .模式 = io::文件模式::读写, .后端 = nil}, 缓冲区).or_return?
+    
+    let 响应 = 处理逻辑(请求结果, 缓冲区)
+    
+    io::写入(io.文件句柄{.描述符 = 连接.描述符, .模式 = io::文件模式::读写, .后端 = nil}, 响应).or_panic!("写入失败")
+
+fn 处理逻辑(请求长度: usize, 缓冲区: []u8) -> []const u8
+    return "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nHello from Chym!"
+
+fn 启动服务器(io: *Io调度器) !void
+    chym_runtime_print("服务器启动中...\n")
+    
+    loop
+        let 连接 = 等待连接()
+        处理请求(连接, io).or_return?
+
+fn 等待连接() -> Tcp连接
+    return Tcp连接 {
+        .描述符 = 0,
+        .地址 = "127.0.0.1",
+        .端口 = 8080
+    }
+
+ring1 fn main() !void
+    var io = Io调度器::初始化线程模式()
+    
+    return 启动服务器(&io)
+
+extern fn chym_runtime_print(文本: []const u8)
